@@ -143,17 +143,14 @@ fn escape(text: &str) -> Option<(Kind, usize)> {
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use clap::Parser as _;
     use proptest::collection::vec;
     use proptest::prelude::*;
     use proptest::sample::select;
 
     use super::*;
-    use crate::cli::{Cli, Shot};
-    use crate::config::Config;
-    use crate::{Variant, fuzz};
+    use crate::cli::Cli;
+    use crate::fuzz;
 
     /// Pieces of line-oriented output that move the cursor or act where it is: tabs, carriage
     /// returns, backspaces, combining marks, and an erase in the default background.
@@ -240,26 +237,12 @@ mod tests {
         })
     }
 
-    thread_local! {
-        /// ghostshot's default image with the built-in fonts, loaded once per test process for
-        /// the tests that draw.
-        static VARIANT: Variant = {
-            let cli = Cli::try_parse_from(["ghostshot", "-"]).expect("parse the defaults");
-            let shot = Shot {
-                variant: None,
-                theme: None,
-                output: PathBuf::new(),
-            };
-            crate::variant(&cli, &Config::default(), &shot).expect("load the built-in fonts")
-        };
-    }
-
     /// Renders `output` as the command line does, without a size and with the size the guess
     /// finds for its lines.
     fn renders_as_with_the_guessed_size(output: &Output) -> eyre::Result<()> {
         // The built-in fonts lack many characters, and the comparison only needs their cells.
         let cli = Cli::try_parse_from(["ghostshot", "-", "--allow-missing-glyphs"])?;
-        VARIANT.with(|variant| {
+        fuzz::with_default_variant(|variant| {
             let setup = variant.setup();
             let size = guess(output.body.as_bytes(), &setup)?;
             let bytes = output.bytes();
@@ -288,13 +271,18 @@ mod tests {
     }
 
     proptest! {
-        /// Lines of text get a size, at which they show what a larger screen shows in the same
-        /// cells, with nothing beyond them, so the right margin never took part.
+        // Each case replays every prefix of its output twice, so fewer cases keep the tests fast.
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        /// Lines of text get a row each and a width at which every prefix of them shows what a
+        /// much wider screen shows, with nothing beyond, so the right margin never took part.
         #[test]
         fn guesses_a_size_that_cuts_nothing_off(output in output()) {
             prop_assert!(fuzz::guess(&output.bytes()), "{:?} has no size", output.bytes());
         }
+    }
 
+    proptest! {
         /// Output with any sequence beyond writing lines needs its size given.
         #[test]
         fn refuses_output_beyond_lines(

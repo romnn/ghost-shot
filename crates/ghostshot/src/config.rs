@@ -537,10 +537,21 @@ mod tests {
     }
 
     proptest! {
-        /// Any text, JSON or not, parses or is refused, and never panics.
+        /// Any text parses or is refused without panicking, and text that is not JSON is refused
+        /// with the line and column `serde_json` finds the mistake at.
         #[test]
-        fn parses_any_text_without_panicking(text in any::<String>()) {
-            drop(parse(&text, "any"));
+        fn locates_the_mistake_in_any_text(text in any::<String>()) {
+            let result = parse(&text, "any");
+            if serde_json::from_str::<Value>(&text).is_err() {
+                let err = result.err().ok_or_else(|| TestCaseError::fail("not JSON, but parsed"))?;
+                let json = err
+                    .chain()
+                    .find_map(|cause| cause.downcast_ref::<serde_json::Error>())
+                    .ok_or_else(|| TestCaseError::fail(format!("{err:#} is no JSON error")))?;
+                let located = format!("at line {} column {}", json.line(), json.column());
+                let message = format!("{err:#}");
+                prop_assert!(message.contains(&located), "{} does not say {}", message, located);
+            }
         }
 
         /// A config gives back the themes and options it sets, its variants' too, in the order

@@ -17,16 +17,18 @@ checks double as oracles of the property tests in `crates/ghostshot/src`, which 
   and all of them fit in ghostshot's pixel budget, and the screen draws as PNG and SVG with the
   built-in fonts.
 - **`kitty`**, kitty graphics: the same screen checks on a 40x12 screen, without drawing. Input
-  that starts with ESC is terminal output whose kitty payloads are raw, and the target encodes them
-  as base64; any other input is one payload of any bytes, `ESC \` included, in a PNG, zlib RGB or
-  zlib RGBA command its first byte picks. Either way the fuzzer mutates pixels, PNG and zlib data
-  directly. Placements may lie partly off the screen, as negative origins are legal. A unit test
-  checks that every committed seed shows an image.
-- **`guess`**, recorded terminal output: whenever ghostshot guesses a size, the output replays at
-  that size and on a screen three columns wider and a row taller with the cursor in the same place
-  after every character (a cursor waiting at the right margin counts as past it) and the same
-  cells, the larger screen blank beyond them. So the guess cut nothing off and the right margin
-  never took part. The screens are compared directly, without the pixel budget of a drawn image.
+  that starts with ESC is terminal output, kitty commands and all; any other input is one payload
+  of any bytes, `ESC \` included, in a PNG, zlib RGB or zlib RGBA command its first byte picks,
+  so the fuzzer mutates pixels, PNG and zlib data directly. Placements may lie partly off the
+  screen, as negative origins are legal. A unit test checks that every committed seed but the
+  query draws an image, one partly off the screen included.
+- **`guess`**, recorded terminal output up to 128 bytes: whenever ghostshot guesses a size, it has
+  a row for each line, and every prefix of the output that ends between characters or control
+  sequences, written at once as the command line writes it, leaves the cursor in the same place
+  as on a screen of the same height and room for any column the output reaches (a cursor waiting
+  at the right margin counts as past it), and the same cells, the wider screen blank beyond them.
+  So the guess cut nothing off and the right margin never took part. The screens are compared
+  directly, without the pixel budget of a drawn image.
 - **`config`**, **`theme`**, **`scenario`**, UTF-8 text: parsing a freeze JSON config, a Ghostty
   theme file or a scenario never panics.
 
@@ -70,7 +72,7 @@ entry alone is not a regression test.
 
 `seeds/<target>/` holds the committed seeds: the golden outputs of `crates/ghostshot/tests/golden`,
 small kitty streams of every payload format, grayscale PNG images included, with placements,
-placeholders, chunks and a query (their payloads raw), whole payloads for the envelopes, the size
-guess's test cases, the presets and test configs, a built-in theme, and
+an image partly off the screen, placeholders, chunks and a query, whole payloads for the
+envelopes, the size guess's test cases, the presets and test configs, a built-in theme, and
 the scenarios of the tests and the README. libFuzzer reads them and grows its own corpus in the
 git-ignored `corpus/<target>/`.

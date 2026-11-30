@@ -3,6 +3,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::OnceLock;
 
 use color_eyre::eyre;
 use libghostty_vt::key::{self, Mods};
@@ -387,10 +388,20 @@ fn rows(snapshot: &Snapshot<'_, '_>, colors: &RenderColors) -> eyre::Result<Vec<
 /// The bindings' decoder for kitty images sent as PNG, which libghostty-vt leaves to its embedder.
 static PNG_DECODER: sys::RustPngDecoder = sys::RustPngDecoder::new();
 
-/// Installs the PNG decoder; call it once, before creating a terminal.
+/// Installs the PNG decoder before the first terminal, once per process; later calls return the
+/// first one's result.
+///
+/// libghostty-vt takes a decoder only once, and only before its first use.
 pub fn install_png_decoder() -> eyre::Result<()> {
-    sys::PNG_DECODER.install_with(|| &PNG_DECODER)?;
-    Ok(())
+    static INSTALLED: OnceLock<Result<(), String>> = OnceLock::new();
+    INSTALLED
+        .get_or_init(|| {
+            sys::PNG_DECODER
+                .install_with(|| &PNG_DECODER)
+                .map_err(|err| format!("failed to install the PNG decoder: {err}"))
+        })
+        .clone()
+        .map_err(|message| eyre::eyre!(message))
 }
 
 fn rgb(color: color::Rgb) -> Rgb {
