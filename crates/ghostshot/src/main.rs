@@ -18,6 +18,7 @@ mod theme;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::rc::Rc;
 
 use clap::Parser as _;
 use color_eyre::eyre::{self, WrapErr as _};
@@ -25,7 +26,7 @@ use color_eyre::eyre::{self, WrapErr as _};
 use crate::cli::{Cli, Shot, Size, ThemeChoice};
 use crate::config::Config;
 use crate::font::{FontOptions, Fonts, Metrics};
-use crate::grid::{Grid, Rgb};
+use crate::grid::{Grid, Image, Rgb};
 use crate::options::Settings;
 use crate::scenario::Step;
 use crate::session::Session;
@@ -235,10 +236,62 @@ fn execute(
         }
         None => vec![Step::Shot(String::new())],
     };
-    // Every file a shot writes is known before the command starts, one per variant.
+    let plan = plan(cli, themes, variants, &steps)?;
+
+    let colors: Vec<Colors> = variants.iter().map(|variant| variant.colors).collect();
+    let mut session = Session::start(&command, size, &first.setup(), cli.timeout, None)?;
+    let mut shots = Vec::new();
+    // The shots' kitty images stay alive until they are drawn, so they share one budget; a
+    // snapshot shares the images of the one before it that did not change.
+    let mut kept: Vec<Rc<Image>> = Vec::new();
+    for (step, outputs) in plan {
+        if !matches!(step, Step::Shot(_)) {
+            session.run(step)?;
+            continue;
+        }
+        let grids = session.shot(&colors)?;
+        for placement in grids.iter().flat_map(|grid| &grid.placements) {
+            if !kept.iter().any(|image| Rc::ptr_eq(image, &placement.image)) {
+                kept.push(Rc::clone(&placement.image));
+            }
+        }
+        let pixels: u64 = kept
+            .iter()
+            .map(|image| u64::from(image.width) * u64::from(image.height))
+            .sum();
+        if pixels > MAX_PIXELS {
+            eyre::bail!("the shots' kitty images are more pixels than ghostshot keeps; take fewer");
+        }
+        shots.push((outputs, grids));
+    }
+    // Input after the last shot, such as a key that quits, is meant to be acted on; otherwise
+    // the command is stopped right away.
+    if matches!(steps.last(), Some(Step::Shot(_))) {
+        drop(session);
+    } else {
+        session.wind_down()?;
+    }
+    // Images are drawn once the command is done, so drawing never keeps it waiting.
+    let mut pngs = Vec::new();
+    for (outputs, grids) in shots {
+        for ((output, grid), variant) in outputs.into_iter().zip(grids).zip(variants) {
+            pngs.push((output, render_png(&grid, variant, cli)?));
+        }
+    }
+    Ok(pngs)
+}
+
+/// Pairs each step with the files it writes, one per variant for a shot, all known before the
+/// command starts.
+fn plan<'s>(
+    cli: &Cli,
+    themes: &[ThemeChoice],
+    variants: &[Variant],
+    steps: &'s [Step],
+) -> eyre::Result<Vec<(&'s Step, Vec<PathBuf>)>> {
     let mut plan = Vec::with_capacity(steps.len());
     let mut taken = Vec::new();
-    for step in &steps {
+    for step in steps {
         let Step::Shot(name) = step else {
             plan.push((step, Vec::new()));
             continue;
@@ -268,32 +321,7 @@ fn execute(
         }
         plan.push((step, outputs));
     }
-
-    let colors: Vec<Colors> = variants.iter().map(|variant| variant.colors).collect();
-    let mut session = Session::start(&command, size, &first.setup(), cli.timeout, None)?;
-    let mut shots = Vec::new();
-    for (step, outputs) in plan {
-        if matches!(step, Step::Shot(_)) {
-            shots.push((outputs, session.shot(&colors)?));
-        } else {
-            session.run(step)?;
-        }
-    }
-    // Input after the last shot, such as a key that quits, is meant to be acted on; otherwise
-    // the command is stopped right away.
-    if matches!(steps.last(), Some(Step::Shot(_))) {
-        drop(session);
-    } else {
-        session.wind_down()?;
-    }
-    // Images are drawn once the command is done, so drawing never keeps it waiting.
-    let mut pngs = Vec::new();
-    for (outputs, grids) in shots {
-        for ((output, grid), variant) in outputs.into_iter().zip(grids).zip(variants) {
-            pngs.push((output, render_png(&grid, variant, cli)?));
-        }
-    }
-    Ok(pngs)
+    Ok(plan)
 }
 
 /// Draws `grid` with `variant`'s options and fonts into a PNG.

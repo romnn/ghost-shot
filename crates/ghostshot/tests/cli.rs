@@ -604,6 +604,61 @@ fn settles_on_frames_a_viewer_sees() -> eyre::Result<()> {
     Ok(())
 }
 
+/// Keys and sleeps keep to the timeout: a key during a burst of output stops at it, and short
+/// sleeps take only their own time.
+#[cfg(unix)]
+#[googletest::test]
+fn keeps_steps_to_the_timeout() -> eyre::Result<()> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("steps");
+    std::fs::create_dir_all(&dir)?;
+    let keys = dir.join("keys.txt");
+    std::fs::write(&keys, "key a\nshot keys\n")?;
+    let burst = "sh -c 'head -c 4000000 /dev/zero | tr \"\\0\" a; sleep 5'";
+    let keys = keys.to_str().ok_or_eyre("path")?;
+    let started = std::time::Instant::now();
+    let args = [
+        "-x",
+        burst,
+        "--size",
+        "20x2",
+        "--timeout",
+        "150ms",
+        "--scenario",
+        keys,
+    ];
+    let (output, _) = ghostshot("keys", &args, b"")?;
+    expect_that!(output.status.success(), eq(false));
+    expect_that!(started.elapsed().as_millis(), lt(1500));
+
+    // Twelve sleeps of 1 ms and a shot fit in a second.
+    let sleeps = dir.join("sleeps.txt");
+    std::fs::write(
+        &sleeps,
+        format!("{}shot sleeps\n", "sleep 1ms\n".repeat(12)),
+    )?;
+    let sleeps = sleeps.to_str().ok_or_eyre("path")?;
+    let args = [
+        "-x",
+        "sh -c 'printf hi; sleep 5'",
+        "--size",
+        "20x2",
+        "--timeout",
+        "1s",
+    ];
+    let (output, _) = ghostshot(
+        "sleeps",
+        &[&args[..], &["--scenario", sleeps]].concat(),
+        b"",
+    )?;
+    expect_that!(
+        output.status.success(),
+        eq(true),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 /// Shots that would write the same file, here `a-light.png` twice, are refused before the
 /// command starts.
 #[googletest::test]

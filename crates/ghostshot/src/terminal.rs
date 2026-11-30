@@ -50,6 +50,9 @@ pub struct Terminal {
     palette: color::Palette,
     /// The replies to the program's queries, not yet sent to it.
     replies: Rc<RefCell<Vec<u8>>>,
+    /// The kitty images of the last snapshot by ID and generation, which change with their
+    /// pixels, so later snapshots share the pixels instead of copying them again.
+    images: RefCell<HashMap<(u32, u64), Rc<Image>>>,
 }
 
 impl Terminal {
@@ -112,6 +115,7 @@ impl Terminal {
             cell_height,
             palette,
             replies: Rc::default(),
+            images: RefCell::default(),
         };
         terminal.set_colors(&colors)?;
         Ok(terminal)
@@ -219,7 +223,8 @@ impl Terminal {
     /// storage, in drawing order.
     fn placements(&self, snapshot: &Snapshot<'_, '_>) -> eyre::Result<Vec<Placement>> {
         let graphics = self.inner.kitty_graphics()?;
-        let mut images: HashMap<u32, Rc<Image>> = HashMap::new();
+        let mut previous = self.images.take();
+        let mut images: HashMap<(u32, u64), Rc<Image>> = HashMap::new();
         // The images' pixels all stay alive until the screen is drawn, so they share one budget.
         let mut pixels_left = crate::MAX_PIXELS;
         let mut placements = Vec::new();
@@ -230,27 +235,36 @@ impl Terminal {
                 continue;
             }
             let id = entry.image_id()?;
-            let image = if let Some(image) = images.get(&id) {
+            let key = (id, entry.image_generation()?);
+            let image = if let Some(image) = images.get(&key) {
                 Rc::clone(image)
             } else {
-                let Some(stored) = graphics.image(id) else {
-                    continue;
+                let image = if let Some(image) = previous.remove(&key) {
+                    image
+                } else {
+                    let Some(stored) = graphics.image(id) else {
+                        continue;
+                    };
+                    let Some(pixels) = stored.data()? else {
+                        continue;
+                    };
+                    let (width, height) = (stored.width()?, stored.height()?);
+                    // Checked before the pixels are expanded to RGBA.
+                    if u64::from(width) * u64::from(height) > pixels_left {
+                        eyre::bail!("the kitty images are more pixels than ghostshot draws");
+                    }
+                    Rc::new(Image {
+                        width,
+                        height,
+                        rgba: premultiplied(stored.format()?, pixels),
+                    })
                 };
-                let Some(pixels) = stored.data()? else {
-                    continue;
-                };
-                let (width, height) = (stored.width()?, stored.height()?);
                 pixels_left = pixels_left
-                    .checked_sub(u64::from(width) * u64::from(height))
+                    .checked_sub(u64::from(image.width) * u64::from(image.height))
                     .ok_or_else(|| {
                         eyre::eyre!("the kitty images are more pixels than ghostshot draws")
                     })?;
-                let image = Rc::new(Image {
-                    width,
-                    height,
-                    rgba: premultiplied(stored.format()?, pixels),
-                });
-                images.insert(id, Rc::clone(&image));
+                images.insert(key, Rc::clone(&image));
                 image
             };
             let x = i64::from(entry.viewport_col()?) * i64::from(self.cell_width)
@@ -282,6 +296,7 @@ impl Terminal {
         // keys keeps the render state's order, which is deterministic.
         placements.sort_by_key(|placement| (placement.layer, placement.z, placement.image_id));
 
+        self.images.replace(images);
         Ok(placements)
     }
 }
@@ -571,6 +586,51 @@ mod tests {
         // Application cursor keys, as full-screen programs turn on.
         terminal.write(b"\x1b[?1h");
         expect_that!(terminal.encode_key(&press("down", false))?, eq(b"\x1bOB"));
+        Ok(())
+    }
+
+    /// A kitty image that did not change is shared by every snapshot, recolored or not, instead
+    /// of copied into each.
+    #[googletest::test]
+    fn shares_unchanged_images_between_snapshots() -> eyre::Result<()> {
+        install_png_decoder()?;
+        let setup = Setup {
+            cell_width: 10,
+            cell_height: 20,
+            colors: Colors {
+                foreground: Rgb {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                },
+                background: Rgb { r: 0, g: 0, b: 0 },
+                palette: [None; 256],
+            },
+        };
+        let mut terminal = Terminal::running(Size { cols: 10, rows: 2 }, &setup, "xterm")?;
+        // A 1 by 1 black RGB image, placed at the cursor.
+        terminal.write(b"\x1b_Gf=24,s=1,v=1,a=T;AAAA\x1b\\");
+        let first = terminal.grid()?;
+        let image = |grid: &Grid| {
+            grid.placements
+                .first()
+                .map(|placement| Rc::clone(&placement.image))
+        };
+        let shared = image(&first).ok_or_else(|| eyre::eyre!("no image"))?;
+
+        terminal.write(b"text");
+        let mut light = setup.colors;
+        light.background = Rgb {
+            r: 255,
+            g: 255,
+            b: 255,
+        };
+        terminal.set_colors(&light)?;
+        let second = terminal.grid()?;
+        expect_that!(
+            image(&second).is_some_and(|image| Rc::ptr_eq(&image, &shared)),
+            eq(true)
+        );
         Ok(())
     }
 }

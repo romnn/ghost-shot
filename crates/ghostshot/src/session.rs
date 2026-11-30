@@ -45,6 +45,8 @@ pub struct Session {
     held: bool,
     ended: bool,
     exit: Option<ExitStatus>,
+    /// When the next turn ends at the latest, for a condition waiting for a time.
+    wake: Instant,
 }
 
 impl Session {
@@ -80,6 +82,7 @@ impl Session {
             held: false,
             ended: false,
             exit: None,
+            wake: Instant::now() + POLL,
         })
     }
 
@@ -120,7 +123,7 @@ impl Session {
                     // Each key is encoded for the modes the output before it turned on.
                     let bytes = self.terminal.encode_key(key)?;
                     self.pty.write(bytes)?;
-                    while self.turn(Duration::ZERO)? {}
+                    self.drain()?;
                 }
                 Ok(())
             }
@@ -133,7 +136,10 @@ impl Session {
                         self.timeout.as_secs_f32()
                     );
                 }
-                self.drive_until("sleep", |_| Ok((Instant::now() >= until).then_some(())))
+                self.drive_until("sleep", |session| {
+                    session.wake = session.wake.min(until);
+                    Ok((Instant::now() >= until).then_some(()))
+                })
             }
             Step::Settle | Step::Shot(_) => self.settle(),
         }
@@ -192,7 +198,24 @@ impl Session {
                     self.timeout.as_secs_f32()
                 );
             }
-            self.turn(POLL)?;
+            // A condition that waits for a time sets the turn to end then.
+            let wake = std::mem::replace(&mut self.wake, Instant::now() + POLL);
+            self.turn(wake.saturating_duration_since(Instant::now()).min(POLL))?;
+        }
+    }
+
+    /// Reads the output that is already waiting, without waiting for more.
+    fn drain(&mut self) -> eyre::Result<()> {
+        loop {
+            if Instant::now() >= self.deadline {
+                eyre::bail!(
+                    "the command did not take its keys within the {}s timeout",
+                    self.timeout.as_secs_f32()
+                );
+            }
+            if !self.turn(Duration::ZERO)? {
+                return Ok(());
+            }
         }
     }
 
