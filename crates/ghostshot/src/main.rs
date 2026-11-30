@@ -48,6 +48,10 @@ const DEFAULT_BACKGROUND: Rgb = Rgb {
 /// the few buffers of that size alive at once within a gigabyte.
 const MAX_PIXELS: u64 = 1 << 25;
 
+/// The most cells the shots of a running command keep until they are drawn, two of the largest
+/// screens.
+const MAX_KEPT_CELLS: usize = 2 * 1000 * 1000;
+
 /// The most bytes of output ghostshot reads.
 const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
@@ -244,6 +248,7 @@ fn execute(
     // The shots' kitty images stay alive until they are drawn, so they share one budget; a
     // snapshot shares the images of the one before it that did not change.
     let mut kept: Vec<Rc<Image>> = Vec::new();
+    let mut cells = 0;
     for (step, outputs) in plan {
         if !matches!(step, Step::Shot(_)) {
             session.run(step)?;
@@ -259,8 +264,13 @@ fn execute(
             .iter()
             .map(|image| u64::from(image.width) * u64::from(image.height))
             .sum();
-        if pixels > MAX_PIXELS {
-            eyre::bail!("the shots' kitty images are more pixels than ghostshot keeps; take fewer");
+        cells += grids
+            .iter()
+            .flat_map(|grid| &grid.rows)
+            .map(Vec::len)
+            .sum::<usize>();
+        if pixels > MAX_PIXELS || cells > MAX_KEPT_CELLS {
+            eyre::bail!("the shots are more than ghostshot keeps until it draws them; take fewer");
         }
         shots.push((outputs, grids));
     }

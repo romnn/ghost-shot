@@ -258,8 +258,8 @@ impl Session {
             Output::End => {
                 self.ended = true;
                 // The output is over, so only the command's exit is left to wait for.
-                if self.exit.is_none() && !wait.is_zero() {
-                    std::thread::sleep(Duration::from_millis(5));
+                if self.exit.is_none() {
+                    std::thread::sleep(wait.min(Duration::from_millis(5)));
                 }
                 return Ok(false);
             }
