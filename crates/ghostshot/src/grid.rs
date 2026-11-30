@@ -171,11 +171,10 @@ impl Grid {
 
 /// The color halfway between `a` and `b`, which is how a faint cell's foreground is drawn.
 fn mix(a: Rgb, b: Rgb) -> Rgb {
-    let half = |x: u8, y: u8| u8::try_from((u16::from(x) + u16::from(y)) / 2).unwrap_or(u8::MAX);
     Rgb {
-        r: half(a.r, b.r),
-        g: half(a.g, b.g),
-        b: half(a.b, b.b),
+        r: u8::midpoint(a.r, b.r),
+        g: u8::midpoint(a.g, b.g),
+        b: u8::midpoint(a.b, b.b),
     }
 }
 
@@ -195,7 +194,7 @@ fn to_rgba(format: ImageFormat, pixels: &[u8]) -> Vec<u8> {
             .iter()
             .flat_map(|p| [p[0], p[0], p[0], p[1]])
             .collect(),
-        // The storage always holds PNGs decoded to RGBA.
+        // The storage always holds PNG images decoded to RGBA.
         _ => pixels.to_vec(),
     }
 }

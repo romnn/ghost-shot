@@ -11,11 +11,11 @@ scenarios, clean transparency, and byte-identical output.
 
 Three of the owner's repositories work around freeze (v0.2.2) today.
 
-| Repository | What it does | What goes wrong |
-| --- | --- | --- |
-| code-review, `scripts/screenshots/run.sh` (`render_tui`) | review-tui's QA mode writes each screen as `.ansi`; freeze lays it out as SVG; resvg renders it with fonts downloaded at pinned versions and merged with DejaVu glyphs by `fonts.py` | The black drop shadow leaves semi-transparent pixels (alpha ~70) around the rounded corners, a gray halo on light pages, blotchy after pngquant ([#94](https://github.com/romnn/code-review/issues/94)). kitty graphics placements render as `▚` placeholders, so the image and PDF views cannot be shown ([#93](https://github.com/romnn/code-review/issues/93), blocked on this tool). The window color is grepped from the first cell. |
-| cooldown, `scripts/screenshots.sh` | pipes `cooldown --color always` into a file, renders it twice | freeze ignores `\e[39m`, so colors bleed (rewritten to `\e[0m` with perl). Its fixed 256-color palette washes out on white (perl rewrites each index into a darker truecolor for the light shot). `--execute` runs in an 80-column PTY and wraps the tables, so output is captured first. |
-| micromux, `crates/screenshot` (1,060 lines) | runs micromux in a PTY (portable-pty), emulates it with `vt100`, re-serializes every cell as ANSI with its own palette (`theme.rs`: Ghostty's GitHub Dark High Contrast and Catppuccin Latte), renders with freeze | freeze cannot take an emulated screen, only ANSI, and collapses `vt100`'s cursor-forward runs, ignores `\e[39m`/`\e[49m`, and has no palette, hence the re-serializer. The harness answers the device attributes query by hand and settles by polling formatted screens. |
+| Repository                                               | What it does                                                                                                                                                                                                       | What goes wrong                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| code-review, `scripts/screenshots/run.sh` (`render_tui`) | review-tui's QA mode writes each screen as `.ansi`; freeze lays it out as SVG; resvg renders it with fonts downloaded at pinned versions and merged with DejaVu glyphs by `fonts.py`                               | The black drop shadow leaves semi-transparent pixels (alpha ~70) around the rounded corners, a gray halo on light pages, blotchy after pngquant ([#94](https://github.com/romnn/code-review/issues/94)). kitty graphics placements render as `▚` placeholders, so the image and PDF views cannot be shown ([#93](https://github.com/romnn/code-review/issues/93), blocked on this tool). The window color is grepped from the first cell. |
+| cooldown, `scripts/screenshots.sh`                       | pipes `cooldown --color always` into a file, renders it twice                                                                                                                                                      | freeze ignores `\e[39m`, so colors bleed (rewritten to `\e[0m` with perl). Its fixed 256-color palette washes out on white (perl rewrites each index into a darker truecolor for the light shot). `--execute` runs in an 80-column PTY and wraps the tables, so output is captured first.                                                                                                                                                 |
+| micromux, `crates/screenshot` (1,060 lines)              | runs micromux in a PTY (portable-pty), emulates it with `vt100`, re-serializes every cell as ANSI with its own palette (`theme.rs`: Ghostty's GitHub Dark High Contrast and Catppuccin Latte), renders with freeze | freeze cannot take an emulated screen, only ANSI, and collapses `vt100`'s cursor-forward runs, ignores `\e[39m`/`\e[49m`, and has no palette, hence the re-serializer. The harness answers the device attributes query by hand and settles by polling formatted screens.                                                                                                                                                                  |
 
 Tested with the installed freeze: it keeps italic, underline and strikethrough, but drops bold
 entirely (`\e[1;3m` comes out italic only, `\e[1;31m` only red), drops dim (`\e[2m`) and drops
@@ -160,12 +160,12 @@ Evidence, from the Ghostty repository at `1d15433` (2026-11-29) and the bindings
 
 Pure-Rust alternatives, on what decides it (kitty graphics):
 
-| Crate | kitty graphics | Otherwise |
-| --- | --- | --- |
-| `vt100` | none; APC ignored | what micromux uses today; no query replies |
-| `alacritty_terminal` | none (Alacritty shows no images) | good emulation, no image API |
+| Crate                      | kitty graphics                                                                                                          | Otherwise                                  |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| `vt100`                    | none; APC ignored                                                                                                       | what micromux uses today; no query replies |
+| `alacritty_terminal`       | none (Alacritty shows no images)                                                                                        | good emulation, no image API               |
 | `wezterm-term` / `termwiz` | kitty, iTerm2 and sixel images, but no Unicode placeholders (review-tui's own comment: WezTerm "draws no placeholders") | wezterm-term is not published on crates.io |
-| libghostty-vt | full, placeholders included, with a renderer-ready placement list | needs Zig to build |
+| libghostty-vt              | full, placeholders included, with a renderer-ready placement list                                                       | needs Zig to build                         |
 
 Risks and how to contain them:
 
@@ -235,16 +235,16 @@ ghostshot renders terminals only: no code files, no syntax highlighting, no inte
 freeze flags it does keep, for the window, fonts and input, keep their names and meanings, so
 switching a terminal screenshot is replacing the program name:
 
-| freeze | ghostshot |
-| --- | --- |
-| `[file]`, stdin | same, but stdin only for `-` (never block on a pipe) |
-| `-o --output .svg/.png` | same |
-| `-x --execute "cmd"` | same, in a PTY of `--size` (default: as wide as needed, freeze's 80 only if asked), no shell unless the string needs one |
-| `-c --config base\|full\|user\|<file>` | same JSON keys and presets; `user` is `~/.config/ghostshot/user.json` |
-| `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same; background defaults to the theme's |
-| `-r --border.radius`, `--border.width`, `--border.color` | same |
-| `--shadow.blur`, `--shadow.x`, `--shadow.y` | same, plus `--shadow.color #rrggbbaa` |
-| `--font.family`, `--font.file`, `--font.size`, `--line-height` | same; `--font.file` takes up to four faces (bold and italic told apart by the font's own style bits) and `--font.fallback` more; `--font.family` names a built-in family only |
+| freeze                                                                                    | ghostshot                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `[file]`, stdin                                                                           | same, but stdin only for `-` (never block on a pipe)                                                                                                                          |
+| `-o --output .svg/.png`                                                                   | same                                                                                                                                                                          |
+| `-x --execute "cmd"`                                                                      | same, in a PTY of `--size` (default: as wide as needed, freeze's 80 only if asked), no shell unless the string needs one                                                      |
+| `-c --config base\|full\|user\|<file>`                                                    | same JSON keys and presets; `user` is `~/.config/ghostshot/user.json`                                                                                                         |
+| `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same; background defaults to the theme's                                                                                                                                      |
+| `-r --border.radius`, `--border.width`, `--border.color`                                  | same                                                                                                                                                                          |
+| `--shadow.blur`, `--shadow.x`, `--shadow.y`                                               | same, plus `--shadow.color #rrggbbaa`                                                                                                                                         |
+| `--font.family`, `--font.file`, `--font.size`, `--line-height`                            | same; `--font.file` takes up to four faces (bold and italic told apart by the font's own style bits) and `--font.fallback` more; `--font.family` names a built-in family only |
 
 New flags: `--size <cols>x<rows>` (default for files: the widest line and the line count),
 `--theme [<variant>=]<name\|file>` (repeatable), `--scale` (pixels per point, default 2),
@@ -254,11 +254,11 @@ A variant overrides options in the config file:
 
 ```json
 {
-  "theme": { "dark": "GitHub Dark High Contrast", "light": "Catppuccin Latte" },
-  "window": true,
-  "border": { "radius": 8 },
-  "shadow": { "blur": 20, "color": "#00000066" },
-  "variants": { "light": { "shadow": { "color": "#0000001f" } } }
+    "theme": { "dark": "GitHub Dark High Contrast", "light": "Catppuccin Latte" },
+    "window": true,
+    "border": { "radius": 8 },
+    "shadow": { "blur": 20, "color": "#00000066" },
+    "variants": { "light": { "shadow": { "color": "#0000001f" } } }
 }
 ```
 
@@ -338,17 +338,17 @@ All three install ghostshot through mise and drop freeze (and resvg, the fonts d
 
 ## 11. Decisions
 
-- **License.** MIT OR Apache-2.0, which fits every dependency (libghostty-vt MIT, bindings
-  MIT/Apache, tiny-skia BSD-3-Clause, swash MIT/Apache, Ghostty themes MIT, JetBrains Mono
-  OFL-1.1 when embedded).
-- **Bindings.** libghostty-rs as a git dependency at a pinned commit. ghostshot ships only as a
-  CLI, through prebuilt binaries and Homebrew, so crates.io and its ban on git dependencies don't
-  matter for now.
-- **Scope.** Screenshots of terminals that look as good as Ghostty draws them, images included,
-  with freeze's window look, as PNG and SVG. Not a general freeze replacement: code files,
-  syntax highlighting and an interactive TUI are out of scope.
-- **Default font.** JetBrains Mono NL, four faces embedded, with a symbols fallback, as freeze
-  embeds JetBrains Mono.
+The settled decisions are recorded in [adr/](adr):
+
+- [ADR 1](adr/0001-ghostshot-is-licensed-mit-or-apache-2-0.md): MIT OR Apache-2.0.
+- [ADR 2](adr/0002-libghostty-vt-comes-from-a-pinned-git-revision-and-ghostshot-ships-only-as-a-cli.md):
+  libghostty-rs at a pinned git revision; a CLI only, not on crates.io.
+- [ADR 3](adr/0003-ghostshot-renders-terminals-only.md): terminals only, without code files,
+  syntax highlighting or an interactive TUI.
+- [ADR 4](adr/0004-jetbrains-mono-nl-is-the-built-in-default-font.md): JetBrains Mono NL
+  embedded as the default font.
+- [ADR 5](adr/0005-zig-is-a-build-requirement-and-libghostty-vt-links-statically.md): Zig is a
+  build requirement; libghostty-vt links statically.
 
 ## 12. Not planned
 
@@ -359,13 +359,14 @@ renderer.
 
 ## 13. Spike results
 
-The spike in `src/` (about 800 lines) is milestone 1. Commands:
+The spike in `crates/ghostshot/src/` (about 800 lines) is milestone 1. Commands, with `<fonts>` a
+directory holding JetBrains Mono NL's four `.ttf` faces:
 
 ```bash
 mise install                    # zig 0.17.1
 cargo build --release
-target/release/ghostshot screen <file.ansi> 150x44 --text <file.txt> --png out.png
-target/release/ghostshot images --png images.png
+target/release/ghostshot screen <file.ansi> 150x44 --fonts <fonts> --text <file.txt> --png out.png
+target/release/ghostshot images --fonts <fonts> --png images.png
 ```
 
 - **Build.** `libghostty-vt` from libghostty-rs `4466c0f` (Ghostty `vt-1.0.2`) built with Zig

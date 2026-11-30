@@ -2,9 +2,11 @@
 //! cells and image placements, and render them to a PNG.
 //!
 //! ```text
-//! ghostshot screen <file.ansi> <COLS>x<ROWS> [--text <expected.txt>] [--png <out.png>] [--fonts <dir>]
-//! ghostshot images [--png <out.png>] [--fonts <dir>]
+//! ghostshot screen <file.ansi> <COLS>x<ROWS> --fonts <dir> [--text <expected.txt>] [--png <out.png>]
+//! ghostshot images --fonts <dir> [--png <out.png>]
 //! ```
+//!
+//! `--fonts` names a directory with `JetBrainsMonoNL-{Regular,Bold,Italic,BoldItalic}.ttf`.
 
 mod grid;
 mod render;
@@ -41,9 +43,9 @@ fn run() -> Result<ExitCode, Error> {
             .map(PathBuf::from)
     };
     let fonts_dir = option("--fonts")
-        .unwrap_or_else(|| PathBuf::from("/home/roman/dev/code-review/target/screenshots/fonts"));
+        .ok_or("--fonts <dir> names the directory with JetBrains Mono NL's four .ttf faces")?;
     let fonts = Fonts::load(&fonts_dir, FONT_SIZE)?;
-    let metrics = fonts.metrics();
+    let metrics = fonts.metrics()?;
     let cell = (metrics.cell_width, metrics.cell_height);
     println!("cell: {}x{} px", cell.0, cell.1);
 
@@ -102,7 +104,7 @@ fn run() -> Result<ExitCode, Error> {
         );
     }
     if let Some(png) = option("--png") {
-        let (bytes, missing) = render::render(&grid, &fonts);
+        let (bytes, missing) = render::render(&grid, &fonts)?;
         std::fs::write(&png, bytes)?;
         println!("wrote {}", png.display());
         if !missing.is_empty() {
@@ -188,17 +190,18 @@ fn images_stream() -> Vec<u8> {
     out.push_str(
         "\x1b[1mkitty graphics\x1b[0m: \x1b[3mdirect\x1b[0m and \x1b[4mplaceholder\x1b[0m\r\n",
     );
-    out.push_str(&format!(
-        "\x1b_Ga=T,f=32,i=7,s=16,v=8,c=10,r=4,q=2;{}\x1b\\",
-        base64(&gradient(16, 8, [255, 255, 255]))
-    ));
+    out.push_str("\x1b_Ga=T,f=32,i=7,s=16,v=8,c=10,r=4,q=2;");
+    out.push_str(&base64(&gradient(16, 8, [255, 255, 255])));
+    out.push_str("\x1b\\");
     out.push_str("\x1b[6;1H\x1b[32mwide: 漢字 combining: e\u{0301}\x1b[39m\r\n");
-    out.push_str(&format!(
-        "\x1b_Ga=T,U=1,f=32,i=9,s=12,v=6,c=6,r=3,q=2;{}\x1b\\",
-        base64(&gradient(12, 6, [255, 128, 0]))
-    ));
+    out.push_str("\x1b_Ga=T,U=1,f=32,i=9,s=12,v=6,c=6,r=3,q=2;");
+    out.push_str(&base64(&gradient(12, 6, [255, 128, 0])));
+    out.push_str("\x1b\\");
     for (row, row_mark) in DIACRITICS.iter().take(3).enumerate() {
-        out.push_str(&format!("\x1b[{};4H\x1b[38;5;9m", 8 + row));
+        // Move to row 8 + row, column 4, and set the image ID as the foreground color.
+        out.push_str("\x1b[");
+        out.push_str(&(8 + row).to_string());
+        out.push_str(";4H\x1b[38;5;9m");
         for col_mark in DIACRITICS {
             out.push('\u{10EEEE}');
             out.push(*row_mark);
@@ -218,11 +221,12 @@ fn base64(bytes: &[u8]) -> String {
             .iter()
             .enumerate()
             .fold(0u32, |acc, (i, &b)| acc | u32::from(b) << (16 - 8 * i));
-        for i in 0..4 {
-            if i <= chunk.len() {
-                out.push(char::from(ALPHABET[(value >> (18 - 6 * i) & 63) as usize]));
-            } else {
-                out.push('=');
+        // Four 6-bit symbols per 3 bytes, `=` for the symbols past a short final chunk.
+        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
+            let sextet = usize::try_from(value >> shift & 63).unwrap_or(0);
+            match ALPHABET.get(sextet) {
+                Some(&symbol) if i <= chunk.len() => out.push(char::from(symbol)),
+                _ => out.push('='),
             }
         }
     }

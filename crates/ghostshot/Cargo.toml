@@ -1,0 +1,18 @@
+[package]
+name = "ghostshot"
+description = "Deterministic terminal screenshots, built on libghostty-vt"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+readme.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+libghostty-vt.workspace = true
+swash.workspace = true
+tiny-skia.workspace = true
+
+[lints]
+workspace = true
