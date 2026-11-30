@@ -103,12 +103,16 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
         }
         images.push((&shot.output, settings, colors));
     }
+    // A variant the command line's themes leave out stays unused, but one that no theme names at
+    // all is a misspelling.
     for (name, _) in &config.variants {
-        let used = shots
+        let named = config
+            .themes
             .iter()
-            .filter_map(|shot| shot.variant)
+            .chain(&cli.themes)
+            .filter_map(|choice| choice.variant.as_deref())
             .any(|variant| variant.eq_ignore_ascii_case(name));
-        if !used {
+        if !named {
             eyre::bail!("the config's variants.{name} is not the name of a theme variant");
         }
     }

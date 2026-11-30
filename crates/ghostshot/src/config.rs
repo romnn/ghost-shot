@@ -36,7 +36,8 @@ pub struct Config {
 /// Loads the preset `base` or `full`, the user's config for `user`, or else the config file at
 /// `selection`; a file named like a preset is given as `./name`.
 ///
-/// The user's config is `$XDG_CONFIG_HOME/ghostshot/user.json`, by default under `~/.config`.
+/// The user's config is `$XDG_CONFIG_HOME/ghostshot/user.json`, or under `~/.config` when that is
+/// unset or relative.
 ///
 /// # Errors
 ///
@@ -56,8 +57,9 @@ pub fn load(selection: &str) -> eyre::Result<Config> {
 
 fn user_config() -> eyre::Result<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|dir| !dir.is_empty())
         .map(PathBuf::from)
+        // The XDG specification ignores a relative directory.
+        .filter(|dir| dir.is_absolute())
         .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
         .ok_or_else(|| eyre::eyre!("there is no home directory to find the user's config in"))?;
     Ok(base.join("ghostshot").join("user.json"))
@@ -151,28 +153,11 @@ enum RawFiles {
 }
 
 /// A theme for one image, or an object of variant names and themes, in the file's order.
+#[derive(Deserialize)]
+#[serde(untagged)]
 enum RawTheme {
     One(String),
-    Variants(Vec<(String, String)>),
-}
-
-impl<'de> Deserialize<'de> for RawTheme {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct ThemeVisitor;
-        impl<'de> Visitor<'de> for ThemeVisitor {
-            type Value = RawTheme;
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a theme, or an object of variant names and themes")
-            }
-            fn visit_str<E: serde::de::Error>(self, theme: &str) -> Result<RawTheme, E> {
-                Ok(RawTheme::One(theme.to_owned()))
-            }
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<RawTheme, A::Error> {
-                Ok(RawTheme::Variants(entries(map)?))
-            }
-        }
-        deserializer.deserialize_any(ThemeVisitor)
-    }
+    Variants(Ordered<String>),
 }
 
 /// An object's entries in the file's order, duplicates kept, so the first variant stays first and
@@ -187,28 +172,22 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
             fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
                 formatter.write_str("an object")
             }
-            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Ordered<T>, A::Error> {
-                Ok(Ordered(entries(map)?))
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered<T>, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Ordered(entries))
             }
         }
         deserializer.deserialize_map(OrderedVisitor(PhantomData))
     }
 }
 
-fn entries<'de, A: MapAccess<'de>, T: Deserialize<'de>>(
-    mut map: A,
-) -> Result<Vec<(String, T)>, A::Error> {
-    let mut entries = Vec::new();
-    while let Some(entry) = map.next_entry()? {
-        entries.push(entry);
-    }
-    Ok(entries)
-}
-
 impl Raw {
     fn into_config(self) -> eyre::Result<Config> {
         let themes = match &self.theme {
-            Some(RawTheme::Variants(variants)) => variants
+            Some(RawTheme::Variants(Ordered(variants))) => variants
                 .iter()
                 .map(|(variant, theme)| ThemeChoice {
                     variant: Some(variant.clone()),
@@ -224,8 +203,14 @@ impl Raw {
                 .into_iter()
                 .collect(),
         };
-        let mut variants = Vec::new();
+        let mut variants: Vec<(String, Options)> = Vec::new();
         for (name, raw) in self.variants.iter().flat_map(|Ordered(entries)| entries) {
+            if variants
+                .iter()
+                .any(|(other, _)| other.eq_ignore_ascii_case(name))
+            {
+                eyre::bail!("variants.{name} is given twice");
+            }
             if raw.theme.is_some() || raw.variants.is_some() {
                 eyre::bail!(
                     "variants.{name} sets a theme or variants, which only the top level sets"

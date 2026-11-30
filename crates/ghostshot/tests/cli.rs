@@ -311,6 +311,13 @@ fn applies_variant_options_to_their_image() -> eyre::Result<()> {
         ],
     )?;
     expect_that!(dark, eq(&expected_dark));
+
+    // Themes on the command line replace the config's, and leave the light variant unused.
+    let only_dark = render(
+        "config-variants-only-dark",
+        &["-", "-c", &path, "--theme", "dark=Catppuccin Mocha"],
+    )?;
+    expect_that!(only_dark, eq(&expected_dark));
     Ok(())
 }
 
@@ -376,6 +383,16 @@ fn reads_freeze_configs() -> eyre::Result<()> {
             "out-of-range",
             r#"{ "shadow": { "blur": 99 } }"#,
             "shadow.blur",
+        ),
+        (
+            "path-variant",
+            r#"{ "theme": { "dark": "Catppuccin Mocha", "light/preview": "Catppuccin Latte" } }"#,
+            "\"light/preview\" is not letters, digits",
+        ),
+        (
+            "twice",
+            r#"{ "theme": { "dark": "Catppuccin Mocha" }, "variants": { "dark": {}, "Dark": {} } }"#,
+            "variants.Dark is given twice",
         ),
         (
             "unused-variant",

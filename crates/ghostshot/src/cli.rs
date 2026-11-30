@@ -208,6 +208,9 @@ pub fn shots<'a>(themes: &'a [ThemeChoice], output: &Path) -> eyre::Result<Vec<S
         theme: Some(&first.theme),
         output: output.to_owned(),
     }];
+    if let Some(variant) = first.variant.as_deref().filter(|name| !is_variant(name)) {
+        eyre::bail!("{}", not_a_variant(variant));
+    }
     for choice in others {
         let Some(variant) = &choice.variant else {
             eyre::bail!(
@@ -217,6 +220,9 @@ pub fn shots<'a>(themes: &'a [ThemeChoice], output: &Path) -> eyre::Result<Vec<S
                 choice.theme
             );
         };
+        if !is_variant(variant) {
+            eyre::bail!("{}", not_a_variant(variant));
+        }
         // Names that differ only in case collide on a case-insensitive file system.
         if shots
             .iter()
@@ -268,15 +274,21 @@ pub struct Size {
     pub rows: u16,
 }
 
-/// Parses `[<variant>=]<theme>`, where a variant name is letters, digits, `-` and `_`, so that it
-/// fits in a file name; a theme whose name has an `=` after such a word is given as `x=<theme>`.
+/// Whether `name` is a variant name: letters, digits, `-` and `_`, so that it fits in a file name.
+fn is_variant(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+}
+
+fn not_a_variant(name: &str) -> String {
+    format!("theme variant {name:?} is not letters, digits, `-` and `_`, as a file name needs")
+}
+
+/// Parses `[<variant>=]<theme>`; a theme whose name has an `=` after a word that could be a
+/// variant name is given as `x=<theme>`.
 fn parse_theme(value: &str) -> Result<ThemeChoice, String> {
-    let is_variant = |name: &str| {
-        !name.is_empty()
-            && name
-                .chars()
-                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
-    };
     let choice = match value.split_once('=') {
         Some((variant, theme)) if is_variant(variant) => ThemeChoice {
             variant: Some(variant.to_owned()),

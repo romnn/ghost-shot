@@ -205,8 +205,9 @@ options for one theme variant's image:
 ghostshot screen.ansi -c docs.json -o screen.png
 ```
 
-freeze's own configs load as they are; its keys for code, such as `language` and its syntax theme
-`charm`, are ignored. Without `-c`, no config is read.
+freeze's configs load with their keys for code, such as `language`, ignored. Their `theme` names a
+syntax theme: freeze's default `charm` is ignored too, and any other one needs replacing with a
+terminal theme. Without `-c`, no config is read.
 
 ## Fonts
 
