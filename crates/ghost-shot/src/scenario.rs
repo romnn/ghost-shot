@@ -130,7 +130,7 @@ fn key(spec: &str) -> eyre::Result<KeyPress> {
         }
     }
     if !terminal::is_key(rest) {
-        eyre::bail!("{spec} is not a key ghostshot knows");
+        eyre::bail!("{spec} is not a key ghost-shot knows");
     }
     press.name = rest.to_owned();
     Ok(press)

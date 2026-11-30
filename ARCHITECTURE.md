@@ -1,6 +1,6 @@
 # Architecture
 
-How ghostshot turns terminal output into an image, and the rules that keep that image the same on
+How ghost-shot turns terminal output into an image, and the rules that keep that image the same on
 every run. The decisions behind it are recorded in [adr/](adr).
 
 ## The pipeline
@@ -35,7 +35,7 @@ drawing, and it holds no libghostty-vt types.
 `main.rs` only calls `run` in `lib.rs`, the crate root, which resolves each image's options and
 fonts, chooses one of the three ways in, and writes the images. The library is not published: the
 command line is the only interface
-([ADR 2](adr/0002-libghostty-vt-comes-from-a-pinned-git-revision-and-ghostshot-ships-only-as-a-cli.md)).
+([ADR 2](adr/0002-libghostty-vt-comes-from-a-pinned-git-revision-and-ghost-shot-ships-only-as-a-cli.md)).
 Its modules:
 
 - `cli`: the command line, with freeze's flag names.
@@ -65,7 +65,7 @@ carrying the licenses of everything linked into it, and a Homebrew cask.
 
 ## Determinism
 
-The same ghostshot binary, given the same input, options, and font, theme and config files, writes
+The same ghost-shot binary, given the same input, options, and font, theme and config files, writes
 the same image bytes:
 
 - **No system fonts.** Text is drawn only with the built-in fonts or files given on the command
@@ -82,8 +82,8 @@ the same image bytes:
 - **An SVG is drawn by its viewer.** It needs no installed fonts, but each viewer rasterizes its
   paths, images and blur in its own way.
 - **A running command** sees a fixed size in cells and pixels, `TERM=xterm-256color` and
-  `COLORTERM=truecolor` unless `--env` sets them, and ghostshot's answers to its queries. It
-  inherits the rest of ghostshot's environment, and its own clock, time zone and data are the
+  `COLORTERM=truecolor` unless `--env` sets them, and ghost-shot's answers to its queries. It
+  inherits the rest of ghost-shot's environment, and its own clock, time zone and data are the
   caller's to pin. A shot waits, outside a synchronized update, until the screen shows something
   and has held still for 500 ms, or until the command has ended and exited successfully; a command
   that ends inside a synchronized update fails

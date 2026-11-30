@@ -13,14 +13,14 @@ program draws for the size it is given.
 
 ## Decision
 
-With `--size`, ghostshot runs the command in a pseudo-terminal of that size and captures the live
+With `--size`, ghost-shot runs the command in a pseudo-terminal of that size and captures the live
 terminal at each shot: once the screen has shown something, has held still for 500 ms and no
 synchronized update is open, or once the output has ended.
 Each theme variant is captured by setting its colors on the live terminal for the snapshot, so
 every variant of a running command draws cells of the first's size.
 Without `--size`, the command runs in a terminal as wide as any guess, must end within the timeout,
 and its output is measured and replayed as a file's is, so only lines of text qualify.
-libghostty-vt answers queries; ghostshot supplies only the size, the color scheme of the first
+libghostty-vt answers queries; ghost-shot supplies only the size, the color scheme of the first
 theme and the terminfo name of `TERM`.
 The command is split into words and run without a shell.
 
@@ -34,6 +34,6 @@ fails unless its output still reads as lines.
 
 ## References
 
-- `crates/ghostshot/src/session.rs`, `crates/ghostshot/src/pty.rs`,
-  `crates/ghostshot/src/scenario.rs`
-- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §7 and §8
+- `crates/ghost-shot/src/session.rs`, `crates/ghost-shot/src/pty.rs`,
+  `crates/ghost-shot/src/scenario.rs`
+- [The original design document](https://github.com/romnn/ghost-shot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §7 and §8

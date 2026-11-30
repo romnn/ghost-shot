@@ -94,7 +94,7 @@ const CONTROL_SPACING: f32 = 19.0;
 const CONTROL_TOP: f32 = 12.0;
 const CONTROL_PADDING: f32 = 15.0;
 
-/// The image formats ghostshot writes.
+/// The image formats ghost-shot writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     Png,
@@ -177,7 +177,7 @@ impl Layout {
         let width = margin.left + window_width + margin.right;
         let height = margin.top + window_height + margin.bottom;
         if u64::from(width) * u64::from(height) > MAX_PIXELS {
-            eyre::bail!("the image would be {width} by {height} pixels, more than ghostshot draws");
+            eyre::bail!("the image would be {width} by {height} pixels, more than ghost-shot draws");
         }
         let shadow = frame.shadow;
         Ok(Self {

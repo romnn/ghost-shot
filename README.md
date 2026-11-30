@@ -1,4 +1,4 @@
-<h1 align="center">ghostshot</h1>
+<h1 align="center">ghost-shot</h1>
 
 <p align="center">Terminal screenshots drawn by Ghostty's terminal core.</p>
 
@@ -10,13 +10,13 @@
 </p>
 
 <p align="center">
-    <a href="https://github.com/romnn/ghostshot/actions/workflows/test.yaml"
+    <a href="https://github.com/romnn/ghost-shot/actions/workflows/test.yaml"
         ><img
             alt="test status"
-            src="https://img.shields.io/github/actions/workflow/status/romnn/ghostshot/test.yaml?branch=main&label=test"
+            src="https://img.shields.io/github/actions/workflow/status/romnn/ghost-shot/test.yaml?branch=main&label=test"
     /></a>
-    <a href="https://deps.rs/repo/github/romnn/ghostshot"
-        ><img alt="dependency status" src="https://deps.rs/repo/github/romnn/ghostshot/status.svg"
+    <a href="https://deps.rs/repo/github/romnn/ghost-shot"
+        ><img alt="dependency status" src="https://deps.rs/repo/github/romnn/ghost-shot/status.svg"
     /></a>
 </p>
 
@@ -26,21 +26,21 @@
         <source
             media="(prefers-color-scheme: light)"
             srcset="
-                https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/hero-light.png
+                https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/hero-light.png
             "
         />
         <img
             width="90%"
             alt="A code review in a terminal app: a file tree on the left, a colored diff with a note on the right, inside a window with macOS controls"
-            src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/hero.png"
+            src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/hero.png"
         />
     </picture>
     <br />
-    A recorded screen of code-review's terminal app, rendered by ghostshot.
+    A recorded screen of code-review's terminal app, rendered by ghost-shot.
     <br /><br />
 </p>
 
-ghostshot turns terminal output into PNG or SVG images for READMEs and docs. It feeds the bytes to
+ghost-shot turns terminal output into PNG or SVG images for READMEs and docs. It feeds the bytes to
 [libghostty-vt](https://github.com/ghostty-org/ghostty), so every escape sequence means what it
 means in a real terminal, kitty graphics images included, and draws them in freeze's window. The
 same input always gives the same bytes.
@@ -60,18 +60,18 @@ Pick one:
 
 ```bash
 # With Homebrew, on macOS or Linux
-brew install --cask romnn/tap/ghostshot
+brew install --cask romnn/tap/ghost-shot
 
 # With mise, from the GitHub release
-mise use -g github:romnn/ghostshot
+mise use -g github:romnn/ghost-shot
 
 # From source, which clones Ghostty and compiles it with Zig 0.17, and takes a few minutes
-git clone https://github.com/romnn/ghostshot && cd ghostshot
-mise exec zig -- cargo install --locked --path crates/ghostshot
+git clone https://github.com/romnn/ghost-shot && cd ghost-shot
+mise exec zig -- cargo install --locked --path crates/ghost-shot
 ```
 
 Prebuilt binaries for Linux, macOS 13 or later and Windows are on the
-[releases page](https://github.com/romnn/ghostshot/releases). They need nothing installed besides
+[releases page](https://github.com/romnn/ghost-shot/releases). They need nothing installed besides
 the operating system, and no fonts: the [built-in fonts](#fonts) cover the default output. A source
 build needs a recent stable Rust, [mise](https://mise.jdx.dev) (or Zig 0.17 on `PATH`), git,
 network and about 0.7 GB under `target/`.
@@ -88,38 +88,38 @@ network and about 0.7 GB under `target/`.
 2. Render it. Without `--size`, the screen is as wide as the widest line and has a row per line:
 
     ```bash
-    ghostshot styles.ansi -o styles.png
+    ghost-shot styles.ansi -o styles.png
     ```
 
-    <img width="50%" alt="bold, dim, italic, inverse, red and default text on a dark background" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/styles-ghostshot.png" />
+    <img width="50%" alt="bold, dim, italic, inverse, red and default text on a dark background" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/styles-ghost-shot.png" />
 
 3. A recorded full screen, such as a TUI's, needs its size, and freeze's window flags style it:
 
     ```bash
-    ghostshot screen.ansi --size 150x44 --window --border.radius 8 \
+    ghost-shot screen.ansi --size 150x44 --window --border.radius 8 \
         --background '#0c0c0c' -o screen.png
     ```
 
     Output that moves the cursor or shows images only looks right at the size it was recorded at,
-    so without `--size` ghostshot refuses it instead of guessing.
+    so without `--size` ghost-shot refuses it instead of guessing.
 
 kitty graphics images render where the program placed them, both placed directly and drawn through
 Unicode placeholder cells, as review-tui and ratatui-image send them
-([the input](crates/ghostshot/tests/golden/kitty.ansi)):
+([the input](crates/ghost-shot/tests/golden/kitty.ansi)):
 
-<img width="50%" alt="gradient images placed over text, below text, below a cell background and through placeholder cells" src="https://raw.githubusercontent.com/romnn/ghostshot/main/crates/ghostshot/tests/golden/kitty.png" />
+<img width="50%" alt="gradient images placed over text, below text, below a cell background and through placeholder cells" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/crates/ghost-shot/tests/golden/kitty.png" />
 
 <details>
 <summary>All options</summary>
 
 ```text
-Usage: ghostshot [OPTIONS] <INPUT|--execute <COMMAND>>
+Usage: ghost-shot [OPTIONS] <INPUT|--execute <COMMAND>>
 
 Arguments:
   <INPUT>  The ANSI file to render, or `-` to read standard input
 
 Options:
-  -o, --output <OUTPUT>                 Where to write the PNG, or SVG for a name ending in `.svg` [default: ghostshot.png]
+  -o, --output <OUTPUT>                 Where to write the PNG, or SVG for a name ending in `.svg` [default: ghost-shot.png]
   -x, --execute <COMMAND>               A command to run in a terminal and capture
       --scenario <FILE>                 Waits, keys and shots that drive `--execute`
       --env <NAME=VALUE>                An environment variable for `--execute`
@@ -153,7 +153,7 @@ Options:
       --allow-missing-glyphs            Draws characters no font has a glyph for as blanks
 ```
 
-`ghostshot --help` gives the full descriptions.
+`ghost-shot --help` gives the full descriptions.
 
 </details>
 
@@ -163,10 +163,10 @@ Options:
 Without `--size`, the command must end and write lines of text, which are measured as a file's are:
 
 ```bash
-ghostshot -x "cooldown check --color always" -o outdated.png
+ghost-shot -x "cooldown check --color always" -o outdated.png
 ```
 
-With `--size`, ghostshot captures the screen once it holds still for 500 ms. A `--scenario` drives
+With `--size`, ghost-shot captures the screen once it holds still for 500 ms. A `--scenario` drives
 the program first, and each `shot` writes an image next to `-o`, here `overview.png` and
 `healthcheck.png`:
 
@@ -179,7 +179,7 @@ shot healthcheck
 ```
 
 ```bash
-ghostshot -x "micromux --config demo.yaml" --size 146x22 --scenario docs.scenario -o docs/out.png
+ghost-shot -x "micromux --config demo.yaml" --size 146x22 --scenario docs.scenario -o docs/out.png
 ```
 
 The other steps are `settle`, which waits until the screen holds still, `send "\e[<0;32;12M"` for
@@ -191,12 +191,12 @@ words as a shell does but run without one, so shell syntax needs `sh -c "…"`.
 
 ## Themes
 
-`--theme` takes any theme from [Ghostty's collection](crates/ghostshot/themes/ghostty-themes.txt),
+`--theme` takes any theme from [Ghostty's collection](crates/ghost-shot/themes/ghostty-themes.txt),
 by its exact name, or a [Ghostty theme file](https://ghostty.org/docs/features/theme). Repeat it to
 write a dark and a light image in one run:
 
 ```bash
-ghostshot styles.ansi -o styles.png \
+ghost-shot styles.ansi -o styles.png \
     --theme dark="GitHub Dark High Contrast" --theme light="Catppuccin Latte"
 ```
 
@@ -204,9 +204,9 @@ The first theme is written to `-o`, here `styles.png`, and every other to the sa
 variant added, `styles-light.png`, ready for a `<picture>` with the first as its fallback:
 
 <p align="center">
-    <img width="45%" alt="bold, dim, italic, inverse, red and default text in GitHub Dark High Contrast" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/themes.png" />
+    <img width="45%" alt="bold, dim, italic, inverse, red and default text in GitHub Dark High Contrast" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/themes.png" />
     &nbsp;
-    <img width="45%" alt="the same text in Catppuccin Latte" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/themes-light.png" />
+    <img width="45%" alt="the same text in Catppuccin Latte" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/themes-light.png" />
 </p>
 
 Ghostty's themes set the 16 base colors. A theme file can set any of the 256, such as
@@ -215,7 +215,7 @@ Ghostty's themes set the 16 base colors. A theme file can set any of the 256, su
 ## Config
 
 `-c` reads freeze's JSON, from a file or one of the presets `base` and `full`, or `user` for
-`$XDG_CONFIG_HOME/ghostshot/user.json` (`~/.config` by default). Flags win over it, one option at a time. A `variants` object sets
+`$XDG_CONFIG_HOME/ghost-shot/user.json` (`~/.config` by default). Flags win over it, one option at a time. A `variants` object sets
 options for one theme variant's image:
 
 ```json
@@ -230,7 +230,7 @@ options for one theme variant's image:
 
 ```bash
 # Writes screen.png and screen-light.png
-ghostshot screen.ansi -c docs.json -o screen.png
+ghost-shot screen.ansi -c docs.json -o screen.png
 ```
 
 freeze's configs load with their keys for code, such as `language`, ignored. Their `theme` names a
@@ -253,23 +253,23 @@ Four coding families are built in, under the SIL Open Font License 1.1. Pick one
 </div>
 
 ```bash
-ghostshot styles.ansi --font ibm-plex-mono -o styles.png
+ghost-shot styles.ansi --font ibm-plex-mono -o styles.png
 
 # Your own font: up to four files of one family, told apart by their own style
-ghostshot styles.ansi --font Iosevka-Regular.ttf --font Iosevka-Bold.ttf -o styles.png
+ghost-shot styles.ansi --font Iosevka-Regular.ttf --font Iosevka-Bold.ttf -o styles.png
 ```
 
 JetBrains Mono and [DejaVu Sans Mono](https://dejavu-fonts.github.io) are the fallbacks for
 symbols a family lacks, and `--font.fallback` adds more, such as a CJK or color emoji font. A character no font has
 fails the run unless `--allow-missing-glyphs` draws it blank. The fonts' licenses are in
-[`crates/ghostshot/fonts/`](crates/ghostshot/fonts).
+[`crates/ghost-shot/fonts/`](crates/ghost-shot/fonts).
 
 ## SVG
 
 An output ending in `.svg` writes the same image as SVG, at the PNG's size in pixels:
 
 ```bash
-ghostshot styles.ansi -o styles.svg
+ghost-shot styles.ansi -o styles.svg
 ```
 
 Text is drawn as glyph outlines, each defined once, so the SVG looks the same in every viewer
@@ -280,14 +280,14 @@ font of your own must too.
 ## Compared to freeze
 
 <p align="center">
-    <img width="45%" alt="freeze's rendering: all words in plain gray except red and default, both red" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/styles-freeze.png" />
+    <img width="45%" alt="freeze's rendering: all words in plain gray except red and default, both red" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/styles-freeze.png" />
     &nbsp;
-    <img width="45%" alt="ghostshot's rendering: bold, dim, italic, inverse and red each styled, default in white" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/styles-ghostshot.png" />
+    <img width="45%" alt="ghost-shot's rendering: bold, dim, italic, inverse and red each styled, default in white" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/styles-ghost-shot.png" />
     <br />
-    The screen from the example, rendered by freeze 0.2.2 (left) and ghostshot (right).
+    The screen from the example, rendered by freeze 0.2.2 (left) and ghost-shot (right).
 </p>
 
-ghostshot keeps freeze's flags for the window and fonts, so switching a terminal screenshot is
+ghost-shot keeps freeze's flags for the window and fonts, so switching a terminal screenshot is
 mostly replacing the program name. The defaults differ in two places: the padding is 20 points on
 every side instead of 20, 40, 20 and 20, and every length is in points, drawn at two pixels per
 point (`--scale`), `--width` and `--height` included.
@@ -298,20 +298,20 @@ It fixes what freeze 0.2.2 gets wrong:
 - **`\e[39m`, the default foreground.** freeze ignores it, so a color runs on, as `default` stays
   red above. libghostty-vt honors it.
 - **One font file.** freeze embeds a single `--font.file`, so its PNG draws italic in the regular
-  face. ghostshot takes regular, bold, italic and bold italic faces, and fallback fonts;
+  face. ghost-shot takes regular, bold, italic and bold italic faces, and fallback fonts;
   freeze's `--font.family` and `--font.file` still work.
 - **Line art.** Box drawing, blocks, braille and powerline separators are drawn to fill their cells,
   so lines join at any line height; only the diagonals `╱╲╳` narrow where they cross a cell corner.
 - **No images.** freeze has no kitty graphics.
 - **A shadow halo.** freeze's black shadow leaves semi-transparent pixels around the rounded
-  corners, a gray halo on a light page. ghostshot draws no shadow by default, takes a shadow color
+  corners, a gray halo on a light page. ghost-shot draws no shadow by default, takes a shadow color
   with alpha, and leaves every pixel outside the window and its shadow fully transparent.
 - **Standard input.** freeze reads it whenever it is not a terminal, so scripts pass `</dev/null`.
-  ghostshot reads it only for `-`.
+  ghost-shot reads it only for `-`.
 
 It leaves out what is not a terminal screenshot:
 
-- code files and syntax highlighting (`--language`, and `--theme`, which in ghostshot will name a
+- code files and syntax highlighting (`--language`, and `--theme`, which in ghost-shot will name a
   terminal theme);
 - the interactive TUI (`--interactive`);
 - line numbers, line ranges and wrapping (`--show-line-numbers`, `--lines`, `--wrap`);

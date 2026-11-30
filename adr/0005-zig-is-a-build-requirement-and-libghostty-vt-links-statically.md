@@ -12,11 +12,11 @@ distribution packagers.
 
 ## Decision
 
-Building ghostshot requires Zig, pinned in `mise.toml` (`zig = "0.17.1"`), so `mise install` sets up
+Building ghost-shot requires Zig, pinned in `mise.toml` (`zig = "0.17.1"`), so `mise install` sets up
 a checkout and every CI job that compiles installs it.
 The pin moves with the Ghostty commit the bindings pin
-([ADR 2](0002-libghostty-vt-comes-from-a-pinned-git-revision-and-ghostshot-ships-only-as-a-cli.md)).
-ghostshot links `libghostty-vt.a` statically and enables neither `link-dynamic` nor `pkg-config`.
+([ADR 2](0002-libghostty-vt-comes-from-a-pinned-git-revision-and-ghost-shot-ships-only-as-a-cli.md)).
+ghost-shot links `libghostty-vt.a` statically and enables neither `link-dynamic` nor `pkg-config`.
 
 ## Consequences
 
@@ -30,4 +30,4 @@ cargo-fc's cross-target lint builds Ghostty with Zig for each target, too.
 ## References
 
 - `mise.toml`, `.github/workflows/test.yaml`, `.github/workflows/lint.yaml`
-- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §5
+- [The original design document](https://github.com/romnn/ghost-shot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §5

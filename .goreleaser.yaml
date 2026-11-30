@@ -3,7 +3,7 @@ version: 2
 dist: goreleaser-dist
 
 builds:
-    - id: &bin ghostshot
+    - id: &bin ghost-shot
       builder: rust
       binary: *bin
       tool: cargo
@@ -15,7 +15,7 @@ builds:
           - aarch64-apple-darwin
           - x86_64-pc-windows-gnu
           - aarch64-pc-windows-gnullvm
-      flags: ["--release", "--locked", "--package=ghostshot"]
+      flags: ["--release", "--locked", "--package=ghost-shot"]
 
 archives:
     - id: *bin
@@ -33,10 +33,10 @@ archives:
           - src: target/THIRD-PARTY-LICENSES.txt
             dst: licenses
             strip_parent: true
-          - src: crates/ghostshot/fonts/*.txt
+          - src: crates/ghost-shot/fonts/*.txt
             dst: licenses/fonts
             strip_parent: true
-          - src: crates/ghostshot/themes/LICENSE
+          - src: crates/ghost-shot/themes/LICENSE
             dst: licenses/themes
             strip_parent: true
       format_overrides:
@@ -62,7 +62,7 @@ homebrew_casks:
             on_macos do
               if_path_exists "/usr/bin/xattr" do
                 run "/usr/bin/xattr",
-                    args:         ["-dr", "com.apple.quarantine", "{{ `{{staged_path}}` }}/ghostshot"],
+                    args:         ["-dr", "com.apple.quarantine", "{{ `{{staged_path}}` }}/ghost-shot"],
                     must_succeed: false
               end
             end

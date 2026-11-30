@@ -77,19 +77,19 @@ tasks:
                     "https://deps.files.ghostty.org/ghostty-themes-{{.RELEASE}}.tgz"
                 echo "{{.SHA256}}  $dir/themes.tgz" | sha256sum -c --quiet
                 tar -xzf "$dir/themes.tgz" -C "$dir"
-                out=crates/ghostshot/themes/ghostty-themes.txt
+                out=crates/ghost-shot/themes/ghostty-themes.txt
                 : > "$out"
                 ls "$dir/ghostty" | LC_ALL=C sort | while IFS= read -r name; do
                     printf '# theme: %s\n' "$name" >> "$out"
                     # A theme may lack its final line feed, which would join it to the next header.
                     awk 1 "$dir/ghostty/$name" >> "$out"
                 done
-                curl -fsSL -o crates/ghostshot/themes/LICENSE \
+                curl -fsSL -o crates/ghost-shot/themes/LICENSE \
                     "https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/{{.RELEASE}}/LICENSE"
 
     # cargo-fuzz builds for the triple its own binary was built for unless told otherwise, which
     # for mise's build of it is musl, so the tasks pass the host's.
-    # They turn AddressSanitizer off: ghostshot has no unsafe code and the Zig library is not
+    # They turn AddressSanitizer off: ghost-shot has no unsafe code and the Zig library is not
     # instrumented, while the sanitizer slows the renderer tenfold and its memory grows with every
     # terminal until libFuzzer stops for running out of it (fuzz/README.md).
     fuzz:*:

@@ -1,4 +1,4 @@
-# The licenses ghostshot's Rust dependencies may use: `cargo about` fails on any other, so a new
+# The licenses ghost-shot's Rust dependencies may use: `cargo about` fails on any other, so a new
 # dependency's license is checked before its notice ships in a release.
 accepted = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Unicode-3.0"]
 # The release targets; a dependency used only elsewhere does not ship.

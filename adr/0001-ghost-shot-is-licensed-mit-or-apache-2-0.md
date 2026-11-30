@@ -1,10 +1,10 @@
-# 1. ghostshot is licensed MIT OR Apache-2.0
+# 1. ghost-shot is licensed MIT OR Apache-2.0
 
 **Status:** accepted · **Date:** 2026-11-30
 
 ## Context
 
-ghostshot links libghostty-vt into one binary, embeds a font, and will build in Ghostty's theme
+ghost-shot links libghostty-vt into one binary, embeds a font, and will build in Ghostty's theme
 collection.
 Its license must allow all of them in the released binary.
 The dependencies are licensed:

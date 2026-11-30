@@ -36,5 +36,5 @@ A run renders all its images before writing any, so a theme or input that fails 
 
 ## References
 
-- `crates/ghostshot/themes/`, `crates/ghostshot/src/theme.rs`
-- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §2 (R6, R7) and §7
+- `crates/ghost-shot/themes/`, `crates/ghost-shot/src/theme.rs`
+- [The original design document](https://github.com/romnn/ghost-shot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §2 (R6, R7) and §7

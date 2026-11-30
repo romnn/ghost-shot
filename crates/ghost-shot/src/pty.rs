@@ -22,7 +22,7 @@ const QUEUED_WRITES: usize = 256;
 pub struct Command<'a> {
     /// The program and its arguments.
     pub argv: &'a [String],
-    /// Variables set over ghostshot's own environment, after `TERM` and `COLORTERM`.
+    /// Variables set over ghost-shot's own environment, after `TERM` and `COLORTERM`.
     pub env: &'a [EnvVar],
     pub cwd: Option<&'a PathBuf>,
 }
@@ -93,7 +93,7 @@ impl Pty {
             .slave
             .spawn_command(builder)
             .map_err(|err| eyre::eyre!("failed to run {program}: {err}"))?;
-        // The command holds the terminal now; ghostshot's copy would keep its output open.
+        // The command holds the terminal now; ghost-shot's copy would keep its output open.
         drop(pair.slave);
 
         let mut reader = pair

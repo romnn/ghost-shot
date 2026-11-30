@@ -1,7 +1,7 @@
 # The fuzz targets are their own workspace, as the empty `[workspace]` table below says, so the
 # nightly toolchain and libFuzzer stay out of the repository's workspace.
 [package]
-name = "ghostshot-fuzz"
+name = "ghost-shot-fuzz"
 version = "0.0.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
@@ -11,7 +11,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-ghostshot = { path = "../crates/ghostshot" }
+ghost-shot = { path = "../crates/ghost-shot" }
 libfuzzer-sys = "0.4.13"
 
 # `cargo fuzz` builds with optimizations; debug assertions and overflow checks stay on, so that

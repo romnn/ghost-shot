@@ -13,7 +13,7 @@ Two flags for one choice, a built-in name or files, also leave open what passing
 
 ## Decision
 
-ghostshot builds in four monospace coding families under the SIL Open Font License 1.1, each with
+ghost-shot builds in four monospace coding families under the SIL Open Font License 1.1, each with
 regular, bold, italic and bold-italic faces:
 
 - Geist Mono (`geist-mono`), the default;
@@ -34,12 +34,12 @@ and with spaces for dashes.
 
 The default output changes from JetBrains Mono to Geist Mono.
 The binary grows by about 2 MB of fonts, each carrying its OFL-1.1 license in
-`crates/ghostshot/fonts/`.
+`crates/ghost-shot/fonts/`.
 Adding a family is adding its four files, its license and one line to the table of families.
 Ligatures stay unsupported: every cell is shaped on its own.
 
 ## References
 
-- `crates/ghostshot/fonts/`, `crates/ghostshot/src/font.rs`
-- [ADR 1](0001-ghostshot-is-licensed-mit-or-apache-2-0.md)
-- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §2 (R8) and §7
+- `crates/ghost-shot/fonts/`, `crates/ghost-shot/src/font.rs`
+- [ADR 1](0001-ghost-shot-is-licensed-mit-or-apache-2-0.md)
+- [The original design document](https://github.com/romnn/ghost-shot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §2 (R8) and §7

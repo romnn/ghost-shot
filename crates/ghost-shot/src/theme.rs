@@ -78,7 +78,7 @@ fn parse_line(line: &str, colors: &mut Colors) -> eyre::Result<()> {
         "foreground" => colors.foreground = terminal::parse_color(value)?,
         "background" => colors.background = terminal::parse_color(value)?,
         "cursor-color" | "cursor-text" | "selection-background" | "selection-foreground" => {}
-        key => eyre::bail!("{key} is not a theme color ghostshot knows"),
+        key => eyre::bail!("{key} is not a theme color ghost-shot knows"),
     }
     Ok(())
 }
