@@ -24,7 +24,7 @@ pub struct Cli {
     pub output: PathBuf,
 
     /// A config in freeze's JSON: the preset `base` or `full`, `user` for
-    /// `~/.config/ghostshot/user.json`, or a file.
+    /// `$XDG_CONFIG_HOME/ghostshot/user.json` (`~/.config` by default), or a file.
     #[arg(short, long)]
     pub config: Option<String>,
 

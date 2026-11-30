@@ -187,7 +187,7 @@ Ghostty's themes set the 16 base colors. A theme file can set any of the 256, su
 ## Config
 
 `-c` reads freeze's JSON, from a file or one of the presets `base` and `full`, or `user` for
-`~/.config/ghostshot/user.json`. Flags win over it, one option at a time. A `variants` object sets
+`$XDG_CONFIG_HOME/ghostshot/user.json` (`~/.config` by default). Flags win over it, one option at a time. A `variants` object sets
 options for one theme variant's image:
 
 ```json

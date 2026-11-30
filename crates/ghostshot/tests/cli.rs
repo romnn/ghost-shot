@@ -271,7 +271,7 @@ fn applies_variant_options_to_their_image() -> eyre::Result<()> {
             "theme": { "light": "Catppuccin Latte", "dark": "Catppuccin Mocha" },
             "margin": 10,
             "shadow": { "blur": 4, "color": "#00000080" },
-            "variants": { "Dark": { "shadow": { "color": "#ff000080" } } }
+            "variants": { "Dark": { "shadow": { "color": "#ff000080" } }, "light": {} }
         }"##,
     )?;
     let light = render("config-variants", &["-", "-c", &path])?;
