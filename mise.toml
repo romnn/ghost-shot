@@ -1,0 +1,3 @@
+[tools]
+# libghostty-vt is a Zig project; its build script runs `zig build` with this toolchain.
+zig = "0.17.1"

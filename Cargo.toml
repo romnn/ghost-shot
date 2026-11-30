@@ -1,0 +1,15 @@
+[package]
+name = "ghostshot"
+version = "0.0.0"
+license = "MIT OR Apache-2.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Deterministic terminal screenshots, built on libghostty-vt"
+publish = false
+
+[dependencies]
+# Unreleased: the render state's image list needs libghostty-vt 1.0, which no crates.io release
+# of the bindings carries yet. This rev builds Ghostty's vt-1.0.2 tag.
+libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "4466c0f", features = ["png"] }
+swash = "0.2.10"
+tiny-skia = "0.11.4"
