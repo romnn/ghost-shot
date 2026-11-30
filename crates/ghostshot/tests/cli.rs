@@ -74,6 +74,123 @@ fn golden(name: &str, args: &[&str]) -> eyre::Result<()> {
     Ok(())
 }
 
+/// Each theme variant writes its own image: indexed colors and the background follow the theme,
+/// while truecolor stays as recorded.
+#[googletest::test]
+fn writes_an_image_per_theme_variant() -> eyre::Result<()> {
+    let text = b"\x1b[41m  \x1b[48;2;0;0;255m  \x1b[0m\n";
+    let args = [
+        "-",
+        "--theme",
+        "dark=Catppuccin Mocha",
+        "--theme",
+        "light=Catppuccin Latte",
+    ];
+    let (output, dark) = ghostshot("variants", &args, text)?;
+    let dark = dark.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
+    let light_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("variants-light.png");
+    let light = std::fs::read(&light_path)?;
+    std::fs::remove_file(&light_path)?;
+
+    // The first theme goes to --output and the second next to it; each takes its own red and
+    // background, and the truecolor blue is the same in both.
+    for (png, red, background) in [
+        (&dark, [0xf3, 0x8b, 0xa8, 255], [0x1e, 0x1e, 0x2e, 255]),
+        (&light, [0xd2, 0x0f, 0x39, 255], [0xef, 0xf1, 0xf5, 255]),
+    ] {
+        let (pixels, width) = decode(png)?;
+        expect_that!(pixel(&pixels, width, 45, 45), some(eq(red)));
+        expect_that!(
+            pixel(&pixels, width, width - 45, 45),
+            some(eq([0, 0, 255, 255]))
+        );
+        expect_that!(pixel(&pixels, width, 5, 5), some(eq(background)));
+    }
+
+    // --background wins over every theme's.
+    let mut with_background = args.to_vec();
+    with_background.extend(["--background", "#123456"]);
+    let (_, image) = ghostshot("variants-background", &with_background, text)?;
+    let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
+    expect_that!(
+        pixel(&pixels, width, 5, 5),
+        some(eq([0x12, 0x34, 0x56, 255]))
+    );
+    Ok(())
+}
+
+/// Variants that cannot be told apart by their file name are refused before anything is written.
+#[googletest::test]
+fn refuses_variants_without_distinct_names() -> eyre::Result<()> {
+    let cases: [(&str, &[&str], &str); 3] = [
+        (
+            "unnamed",
+            &[
+                "-",
+                "--theme",
+                "Catppuccin Mocha",
+                "--theme",
+                "Catppuccin Latte",
+            ],
+            "needs a variant name",
+        ),
+        (
+            "same-name-in-case",
+            &[
+                "-",
+                "--theme",
+                "light=Catppuccin Mocha",
+                "--theme",
+                "Light=Catppuccin Latte",
+            ],
+            "two --theme variants are named Light",
+        ),
+        (
+            "unknown",
+            &["-", "--theme", "No Such Theme"],
+            "neither a built-in theme nor a theme file",
+        ),
+    ];
+    for (name, args, message) in cases {
+        let (output, image) = ghostshot(name, args, b"text\n")?;
+        expect_that!(image, none(), "{name}");
+        expect_that!(
+            String::from_utf8(output.stderr)?,
+            contains_substring(message),
+            "{name}"
+        );
+    }
+
+    // Only the themes after the first need a name.
+    let args = [
+        "-",
+        "--theme",
+        "Catppuccin Mocha",
+        "--theme",
+        "light=Catppuccin Latte",
+    ];
+    let (_, image) = ghostshot("first-unnamed", &args, b"text\n")?;
+    expect_that!(image, some(anything()));
+    std::fs::remove_file(Path::new(env!("CARGO_TARGET_TMPDIR")).join("first-unnamed-light.png"))?;
+    Ok(())
+}
+
+/// A theme file sets any of the 256 colors, such as a lighter gray for a light image.
+#[googletest::test]
+fn reads_a_theme_file() -> eyre::Result<()> {
+    let theme = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray.theme");
+    std::fs::write(&theme, "palette = 240=#d0d7de\n")?;
+    let args = ["-", "--theme", theme.to_str().ok_or_eyre("path")?];
+    let (output, image) = ghostshot("theme-file", &args, b"\x1b[48;5;240m  \x1b[0m\n")?;
+    let image = image.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
+    let (pixels, width) = decode(&image)?;
+    expect_that!(
+        pixel(&pixels, width, 45, 45),
+        some(eq([0xd0, 0xd7, 0xde, 255]))
+    );
+    Ok(())
+}
+
 /// A decoded PNG's RGBA pixels and its width.
 fn decode(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;

@@ -8,6 +8,7 @@ mod render;
 mod size;
 mod sprite;
 mod terminal;
+mod theme;
 
 use std::io::Read;
 use std::path::Path;
@@ -19,9 +20,9 @@ use color_eyre::eyre::{self, WrapErr as _};
 use crate::cli::{Cli, Size};
 use crate::font::{FontOptions, Fonts};
 use crate::grid::{Grid, Rgb};
-use crate::terminal::{Setup, Terminal};
+use crate::terminal::{Colors, Setup, Terminal};
 
-/// Ghostty's default colors.
+/// Ghostty's default colors, which a theme replaces.
 const DEFAULT_FOREGROUND: Rgb = Rgb {
     r: 0xff,
     g: 0xff,
@@ -42,11 +43,7 @@ const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let written = screenshot(&cli).and_then(|png| {
-        std::fs::write(&cli.output, png)
-            .wrap_err_with(|| format!("failed to write {}", cli.output.display()))
-    });
-    match written {
+    match screenshots(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("ghostshot: {err:#}");
@@ -55,9 +52,24 @@ fn main() -> ExitCode {
     }
 }
 
-/// Renders the output `cli` names into a PNG.
-fn screenshot(cli: &Cli) -> eyre::Result<Vec<u8>> {
+/// Renders the output `cli` names once per theme, then writes every image, or none when one
+/// fails.
+fn screenshots(cli: &Cli) -> eyre::Result<()> {
+    // Parsing a color freezes the decoder libghostty-vt uses, so it is installed first.
     terminal::install_png_decoder()?;
+    let shots = cli.shots()?;
+    let defaults = Colors {
+        foreground: DEFAULT_FOREGROUND,
+        background: DEFAULT_BACKGROUND,
+        palette: [None; 256],
+    };
+    let themes = shots
+        .iter()
+        .map(|shot| {
+            shot.theme
+                .map_or(Ok(defaults), |theme| theme::load(theme, &defaults))
+        })
+        .collect::<eyre::Result<Vec<_>>>()?;
     let output = read(&cli.input)?;
     let fonts = Fonts::load(&FontOptions {
         typeface: cli.typeface(),
@@ -65,25 +77,32 @@ fn screenshot(cli: &Cli) -> eyre::Result<Vec<u8>> {
         size: cli.font_size * cli.scale,
     })?;
     let metrics = fonts.metrics(cli.line_height)?;
-    let grid = replay(
-        &output,
-        cli.size,
-        Setup {
+    let mut pngs = Vec::with_capacity(shots.len());
+    for mut colors in themes {
+        if let Some(background) = cli.background {
+            colors.background = background;
+        }
+        let setup = Setup {
             cell_width: metrics.cell_width,
             cell_height: metrics.cell_height,
-            foreground: DEFAULT_FOREGROUND,
-            background: cli.background.unwrap_or(DEFAULT_BACKGROUND),
-        },
-    )?;
-    let rendered = render::render(&grid, &fonts, metrics, &cli.frame())?;
-    if !rendered.missing.is_empty() && !cli.allow_missing_glyphs {
-        eyre::bail!(
-            "no font has a glyph for {:?}; add a font that has with --font.fallback, or draw \
-             blanks with --allow-missing-glyphs",
-            rendered.missing
-        );
+            colors,
+        };
+        let grid = replay(&output, cli.size, &setup)?;
+        let rendered = render::render(&grid, &fonts, metrics, &cli.frame())?;
+        if !rendered.missing.is_empty() && !cli.allow_missing_glyphs {
+            eyre::bail!(
+                "no font has a glyph for {:?}; add a font that has with --font.fallback, or draw \
+                 blanks with --allow-missing-glyphs",
+                rendered.missing
+            );
+        }
+        pngs.push(rendered.png);
     }
-    Ok(rendered.png)
+    for (shot, png) in shots.iter().zip(pngs) {
+        std::fs::write(&shot.output, png)
+            .wrap_err_with(|| format!("failed to write {}", shot.output.display()))?;
+    }
+    Ok(())
 }
 
 /// Reads the bytes at `path`, or standard input when `path` is `-`, at most
@@ -110,7 +129,7 @@ fn read(path: &Path) -> eyre::Result<Vec<u8>> {
 
 /// Replays recorded output in a terminal of `size`, or of the size [`size::guess`] finds for it,
 /// with the cell size and colors of `setup`.
-fn replay(output: &[u8], size: Option<Size>, setup: Setup) -> eyre::Result<Grid> {
+fn replay(output: &[u8], size: Option<Size>, setup: &Setup) -> eyre::Result<Grid> {
     if size.is_none() && output.is_empty() {
         eyre::bail!("the input is empty; give a screen size with --size to render a blank one");
     }

@@ -4,7 +4,7 @@
 
 <p align="center">
     <a href="#status">Status</a> · <a href="#install">Install</a> ·
-    <a href="#example">Example</a> · <a href="#fonts">Fonts</a> ·
+    <a href="#example">Example</a> · <a href="#themes">Themes</a> · <a href="#fonts">Fonts</a> ·
     <a href="#compared-to-freeze">Compared to freeze</a>
 </p>
 
@@ -55,11 +55,11 @@ same input always gives the same bytes.
 > [!WARNING]
 > ghostshot has no release yet, and its command line may still change.
 
-Works today: ANSI files and standard input to PNG, in freeze's window, with built-in fonts. Planned,
-in order:
+Works today: ANSI files and standard input to PNG, in freeze's window, with built-in fonts and
+terminal themes. Planned, in order:
 
-1. [Terminal themes](https://github.com/romnn/ghostshot/issues/2): Ghostty theme files, a built-in
-   collection, light and dark images in one run.
+1. [Config files and presets](https://github.com/romnn/ghostshot/issues/2) with freeze's JSON keys,
+   and options per theme variant.
 2. [Run a command in a PTY](https://github.com/romnn/ghostshot/issues/3), driven by a scenario of
    waits, keys and shots.
 3. [SVG output](https://github.com/romnn/ghostshot/issues/4).
@@ -131,6 +131,7 @@ Arguments:
 Options:
   -o, --output <OUTPUT>                 Where to write the PNG [default: ghostshot.png]
       --size <COLSxROWS>                The terminal's size in cells, such as `80x24`
+      --theme <[VARIANT=]THEME>         A theme from Ghostty's collection or a theme file
   -b, --background <BACKGROUND>         The terminal's background and the window's color
   -m, --margin <MARGIN>                 Transparent space around the window in points [default: 0]
   -p, --padding <PADDING>               Space between the window's edge and the text [default: 20]
@@ -159,6 +160,29 @@ Options:
 `ghostshot --help` gives the full descriptions.
 
 </details>
+
+## Themes
+
+`--theme` takes any theme from [Ghostty's collection](crates/ghostshot/themes/ghostty-themes.txt),
+by its exact name, or a [Ghostty theme file](https://ghostty.org/docs/features/theme). Repeat it to
+write a dark and a light image in one run:
+
+```bash
+ghostshot styles.ansi -o styles.png \
+    --theme dark="GitHub Dark High Contrast" --theme light="Catppuccin Latte"
+```
+
+The first theme is written to `-o`, here `styles.png`, and every other to the same name with its
+variant added, `styles-light.png`, ready for a `<picture>` with the first as its fallback:
+
+<p align="center">
+    <img width="45%" alt="bold, dim, italic, inverse, red and default text in GitHub Dark High Contrast" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/themes.png" />
+    &nbsp;
+    <img width="45%" alt="the same text in Catppuccin Latte" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/themes-light.png" />
+</p>
+
+Ghostty's themes set the 16 base colors. A theme file can set any of the 256, such as
+`palette = 240=#d0d7de` for a lighter gray in a light image. Truecolor stays as recorded.
 
 ## Fonts
 

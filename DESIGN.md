@@ -354,6 +354,8 @@ The settled decisions are recorded in [adr/](adr):
   build requirement; libghostty-vt links statically.
 - [ADR 6](adr/0006-built-in-coding-fonts-are-chosen-with-font-and-geist-mono-is-the-default.md):
   four built-in coding families chosen with `--font`, Geist Mono by default.
+- [ADR 7](adr/0007-themes-are-ghosttys-pinned-collection-and-the-first-variant-keeps-the-output-name.md):
+  Ghostty's pinned theme collection built in; the first variant keeps the output name.
 
 ## 12. Not planned
 
