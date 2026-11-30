@@ -561,7 +561,7 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
         ),
         ("flood", &["-x", "yes", "--timeout", "1s"], "the command"),
         (
-            "held",
+            "ended-held",
             &["-x", r"printf '\033[?2026hpartial'", "--size", "20x2"],
             "synchronized update",
         ),
