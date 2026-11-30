@@ -15,19 +15,22 @@ builds:
           - aarch64-apple-darwin
           - x86_64-pc-windows-gnu
           - aarch64-pc-windows-gnullvm
-      flags: ["--release", "--package=ghostshot"]
+      flags: ["--release", "--locked", "--package=ghostshot"]
 
 archives:
     - id: *bin
       ids: [*bin]
       formats: ["tar.gz"]
       name_template: "{{ .Binary }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
-      # The binary carries Ghostty's code, the fonts and the theme collection, whose licenses
-      # require their notices to travel with it.
+      # The binary carries Ghostty and the C libraries it links, the Rust crates, the fonts and the
+      # theme collection, whose licenses require their notices to travel with it.
       files:
           - LICENSE-MIT
           - LICENSE-APACHE
-          - src: licenses/Ghostty-LICENSE.txt
+          - src: licenses/*
+            dst: licenses
+            strip_parent: true
+          - src: target/THIRD-PARTY-LICENSES.txt
             dst: licenses
             strip_parent: true
           - src: crates/ghostshot/fonts/*.txt

@@ -3,7 +3,7 @@ name: release
 on:
     push:
         tags:
-            - "*"
+            - "v*"
 
 env:
     MISE_GITHUB_TOKEN: ${{ github.token }}
@@ -49,6 +49,8 @@ jobs:
               env:
                   GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
                   TAP_GITHUB_TOKEN: "${{ secrets.TAP_GITHUB_TOKEN }}"
+                  # The tag that started the run, even when another tag points at the same commit.
+                  GORELEASER_CURRENT_TAG: "${{ github.ref_name }}"
             - name: Upload precompiled binaries
               id: upload
               uses: actions/upload-artifact@v7

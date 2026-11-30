@@ -1,0 +1,14 @@
+# The licenses ghostshot's Rust dependencies may use: `cargo about` fails on any other, so a new
+# dependency's license is checked before its notice ships in a release.
+accepted = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "Unicode-3.0"]
+# The release targets; a dependency used only elsewhere does not ship.
+targets = [
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+    "x86_64-pc-windows-gnu",
+    "aarch64-pc-windows-gnullvm",
+]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true

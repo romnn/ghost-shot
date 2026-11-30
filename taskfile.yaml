@@ -9,6 +9,10 @@ vars:
     ZIG_VERSION: "0.17.1"
     ZIG_SHA256_X86_64: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
     ZIG_SHA256_AARCH64: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
+    # cargo-about writes the Rust dependencies' licenses that each release archive carries.
+    CARGO_ABOUT_VERSION: "0.9.3"
+    CARGO_ABOUT_SHA256_X86_64: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+    CARGO_ABOUT_SHA256_AARCH64: eb4d9ff6ebd2518152a8308729431a04b3836e71d2bd5ead7aea69f91a71162e
 
 tasks:
     format:
@@ -189,28 +193,36 @@ tasks:
         cmds:
             # The image ships zig and cargo-zigbuild but not goreleaser, its Rust lags stable and its
             # Zig is too old for Ghostty: rustup installs the current stable over it, goreleaser adds
-            # the release targets, and Ghostty's Zig is downloaded and checked next to it.
+            # the release targets, and Ghostty's Zig and cargo-about are downloaded and checked next
+            # to it. cargo-about writes the Rust crates' licenses before goreleaser packs them.
             # safe.directory: the bind-mounted repo is owned by another uid.
             # fix_perms hands the outputs back to the host user only where the container's root is
             # the host's root, as `0` in the outer column of `uid_map` says; under rootless Docker
             # or Podman it already is the host user, and a chown would give them to a sub-uid.
             - >-
-                docker run --rm -e GITHUB_TOKEN -e TAP_GITHUB_TOKEN -e "HOST_UID=$(id -u)" -e
+                docker run --rm -e GITHUB_TOKEN -e TAP_GITHUB_TOKEN -e GORELEASER_CURRENT_TAG -e "HOST_UID=$(id -u)" -e
                 "HOST_GID=$(id -g)" {{.DOCKER_ENV}} -v "${PWD}:/workspace" -w /workspace
                 {{.ZIGBUILD_IMAGE}} bash -euo pipefail -c ' fix_perms() { read -r _ outer _
                 </proc/self/uid_map; [ "$outer" = 0 ] || return 0; for d in target goreleaser-dist;
                 do [ -e "$d" ] && chown -R "${HOST_UID}:${HOST_GID}" "$d" || true; done; }; trap
                 fix_perms EXIT; case "$(uname -m)" in x86_64) arch=x86_64; zig_arch=x86_64;
-                zig_sha={{.ZIG_SHA256_X86_64}} ;; aarch64|arm64) arch=arm64; zig_arch=aarch64;
-                zig_sha={{.ZIG_SHA256_AARCH64}} ;; *) echo "unsupported arch" >&2; exit 1 ;; esac;
+                zig_sha={{.ZIG_SHA256_X86_64}}; about_sha={{.CARGO_ABOUT_SHA256_X86_64}} ;;
+                aarch64|arm64) arch=arm64; zig_arch=aarch64; zig_sha={{.ZIG_SHA256_AARCH64}};
+                about_sha={{.CARGO_ABOUT_SHA256_AARCH64}} ;; *) echo "unsupported arch" >&2; exit 1 ;; esac;
                 rustup toolchain install stable --profile minimal --no-self-update; rustup default
                 stable; curl -sSfL
                 "https://github.com/goreleaser/goreleaser/releases/download/v{{.GORELEASER_VERSION}}/goreleaser_Linux_${arch}.tar.gz"
                 | tar -xz -C /usr/local/bin goreleaser; zig_dir="zig-${zig_arch}-linux-{{.ZIG_VERSION}}";
                 curl -sSfL -o /tmp/zig.tar.xz "https://ziglang.org/download/{{.ZIG_VERSION}}/${zig_dir}.tar.xz";
                 echo "${zig_sha}  /tmp/zig.tar.xz" | sha256sum -c --quiet; tar -xJf /tmp/zig.tar.xz -C
-                /opt; export ZIG="/opt/${zig_dir}/zig"; git config --global --add safe.directory
-                "$(pwd)"; goreleaser {{.GORELEASER_ARGS}}'
+                /opt; export ZIG="/opt/${zig_dir}/zig";
+                about="cargo-about-{{.CARGO_ABOUT_VERSION}}-${zig_arch}-unknown-linux-musl"; curl -sSfL
+                -o /tmp/about.tar.gz
+                "https://github.com/EmbarkStudios/cargo-about/releases/download/{{.CARGO_ABOUT_VERSION}}/${about}.tar.gz";
+                echo "${about_sha}  /tmp/about.tar.gz" | sha256sum -c --quiet; tar -xzf
+                /tmp/about.tar.gz -C /opt; git config --global --add safe.directory "$(pwd)";
+                "/opt/${about}/cargo-about" generate --locked about.hbs -o
+                target/THIRD-PARTY-LICENSES.txt; goreleaser {{.GORELEASER_ARGS}}'
 
     build:goreleaser:
         desc: "cross-build every release target using goreleaser, without release optimizations"
@@ -218,11 +230,9 @@ tasks:
             - task: goreleaser
               vars:
                   GORELEASER_ARGS: "build --snapshot --clean"
-                  # The snapshot only proves that every target compiles and links.
-                  # LTO with one codegen unit dominates its build time, and `task release` keeps it.
-                  DOCKER_ENV: >-
-                      -e CARGO_PROFILE_RELEASE_OPT_LEVEL=0 -e CARGO_PROFILE_RELEASE_LTO=off -e
-                      CARGO_PROFILE_RELEASE_CODEGEN_UNITS=256
+                  # The snapshot only proves that every target compiles and links, which needs no
+                  # optimization; `task release` builds with the full release profile.
+                  DOCKER_ENV: -e CARGO_PROFILE_RELEASE_OPT_LEVEL=0
 
     release:
         desc: "release using goreleaser"

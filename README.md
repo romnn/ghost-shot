@@ -66,14 +66,14 @@ mise use -g github:romnn/ghostshot
 
 # From source, which clones Ghostty and compiles it with Zig 0.17, and takes a few minutes
 git clone https://github.com/romnn/ghostshot && cd ghostshot
-mise install zig
-cargo install --locked --path crates/ghostshot
+mise exec zig -- cargo install --locked --path crates/ghostshot
 ```
 
-Prebuilt binaries for Linux, macOS and Windows are on the
-[releases page](https://github.com/romnn/ghostshot/releases). The binary needs no shared libraries
-beyond the C runtime, and no fonts: the [built-in fonts](#fonts) cover the default output. A source
-build needs a recent stable Rust, git, network and about 0.7 GB under `target/`.
+Prebuilt binaries for Linux, macOS 13 or later and Windows are on the
+[releases page](https://github.com/romnn/ghostshot/releases). They need nothing installed besides
+the operating system, and no fonts: the [built-in fonts](#fonts) cover the default output. A source
+build needs a recent stable Rust, [mise](https://mise.jdx.dev) (or Zig 0.17 on `PATH`), git,
+network and about 0.7 GB under `target/`.
 
 ## Example
 
