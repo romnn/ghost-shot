@@ -537,21 +537,45 @@ mod tests {
     }
 
     proptest! {
-        /// Any text parses or is refused without panicking, and text that is not JSON is refused
-        /// with the line and column `serde_json` finds the mistake at.
+        /// Any text parses or is refused, and never panics.
         #[test]
-        fn locates_the_mistake_in_any_text(text in any::<String>()) {
-            let result = parse(&text, "any");
-            if serde_json::from_str::<Value>(&text).is_err() {
-                let err = result.err().ok_or_else(|| TestCaseError::fail("not JSON, but parsed"))?;
-                let json = err
-                    .chain()
-                    .find_map(|cause| cause.downcast_ref::<serde_json::Error>())
-                    .ok_or_else(|| TestCaseError::fail(format!("{err:#} is no JSON error")))?;
-                let located = format!("at line {} column {}", json.line(), json.column());
-                let message = format!("{err:#}");
-                prop_assert!(message.contains(&located), "{} does not say {}", message, located);
-            }
+        fn parses_any_text_without_panicking(text in any::<String>()) {
+            drop(parse(&text, "any"));
+        }
+
+        /// A config cut short, or with text after its end, is refused as not JSON, with the
+        /// line and column `serde_json` finds the mistake at.
+        #[test]
+        fn locates_the_mistake_in_malformed_json(
+            options in options(),
+            cut in any::<prop::sample::Index>(),
+            truncate in any::<bool>(),
+        ) {
+            let text = serde_json::to_string_pretty(&Value::Object(to_json(&options)))
+                .map_err(|err| TestCaseError::fail(err.to_string()))?;
+            // Any proper prefix of an object is unfinished, and nothing may follow its end.
+            let text = if truncate {
+                let cut = cut.index(text.len());
+                text.get(..cut).unwrap_or_default().to_owned()
+            } else {
+                format!("{text}\n,")
+            };
+            let err = parse(&text, "test")
+                .err()
+                .ok_or_else(|| TestCaseError::fail(format!("{text} parsed")))?;
+            let json = err
+                .chain()
+                .find_map(|cause| cause.downcast_ref::<serde_json::Error>())
+                .ok_or_else(|| TestCaseError::fail(format!("{err:#} is no JSON error")))?;
+            let message = format!("{err:#}");
+            let located = format!("at line {} column {}", json.line(), json.column());
+            prop_assert!(
+                message.starts_with("config test is not ghostshot's or freeze's JSON: ")
+                    && message.contains(&located),
+                "{} does not say {}",
+                message,
+                located
+            );
         }
 
         /// A config gives back the themes and options it sets, its variants' too, in the order

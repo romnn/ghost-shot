@@ -99,8 +99,6 @@ impl Variant {
 
 /// Renders what `cli` names once per theme, and writes the images once all have rendered.
 fn screenshots(cli: &Cli) -> eyre::Result<()> {
-    // Parsing a color freezes the decoder libghostty-vt uses, so it is installed first.
-    terminal::install_png_decoder()?;
     let config = cli
         .config
         .as_deref()

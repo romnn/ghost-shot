@@ -18,7 +18,7 @@ use crate::cli::{Cli, MAX_CELLS, Shot, Size};
 use crate::config::{self, Config};
 use crate::grid::{Cell, Grid, Image};
 use crate::terminal::{Cursor, Setup, Terminal};
-use crate::{DEFAULT_COLORS, MAX_PIXELS, Variant, render, scenario, size, terminal, theme};
+use crate::{DEFAULT_COLORS, MAX_PIXELS, Variant, render, scenario, size, theme};
 
 /// The screen [`replay`] draws, small so that each input renders quickly.
 const REPLAY_SIZE: Size = Size { cols: 20, rows: 6 };
@@ -57,11 +57,10 @@ pub(crate) fn with_default_variant<T>(f: impl FnOnce(&Variant) -> T) -> T {
 
 #[expect(
     clippy::expect_used,
-    reason = "the decoder, the defaults and the built-in fonts load on every run, and a fuzz \
-              target has no error to return"
+    reason = "the defaults and the built-in fonts load on every run, and a fuzz target has no \
+              error to return"
 )]
 fn default_variant() -> Variant {
-    terminal::install_png_decoder().expect("install the PNG decoder");
     let cli = Cli::try_parse_from(["ghostshot", "-"]).expect("parse the default command line");
     let shot = Shot {
         variant: None,
@@ -115,12 +114,6 @@ pub fn kitty(input: &[u8]) {
 /// The screen [`kitty`] checks, with the cell size and colors of `setup`, or `None` when
 /// ghostshot refuses its input.
 fn kitty_screen(input: &[u8], setup: &Setup) -> Option<Grid> {
-    #[expect(
-        clippy::expect_used,
-        reason = "the decoder installs unless libghostty-vt was used before, which the fuzz \
-                  targets and the tests never do, and a fuzz target has no error to return"
-    )]
-    terminal::install_png_decoder().expect("install the PNG decoder");
     let output = match input.split_first() {
         None | Some((0x1b, _)) => input.to_vec(),
         Some((choice, payload)) => {
@@ -171,10 +164,17 @@ pub fn guess(output: &[u8]) -> bool {
         cols: u16::try_from(longest * 8 + 2).map_or(2 * MAX_CELLS, |cols| cols.min(2 * MAX_CELLS)),
         rows: size.rows,
     };
+    // Each prefix is compared, from the empty one, so empty output is compared too, through the
+    // whole output.
     let mut end = 0;
-    while end < text.len() {
-        end += token_len(text.get(end..).unwrap_or_default());
-        let prefix = text.get(..end).unwrap_or(text);
+    loop {
+        #[expect(
+            clippy::expect_used,
+            reason = "a token that ends inside a character is a broken check, which must fail"
+        )]
+        let (prefix, rest) = text
+            .split_at_checked(end)
+            .expect("a prefix ends between characters");
         let guessed = Replayed::new(prefix, size);
         let wide = Replayed::new(prefix, wide_size);
         let place = |Replayed { cursor, .. }: &Replayed, cols: u16| {
@@ -202,14 +202,16 @@ pub fn guess(output: &[u8]) -> bool {
                 }
             }
         });
-        if end == text.len() {
+        if rest.is_empty() {
             check(&guessed.grid, size);
             check(&wide.grid, wide_size);
             assert!(
                 guessed.grid.placements.is_empty(),
                 "output with images has a guessed size"
             );
+            break;
         }
+        end += token_len(rest);
     }
     true
 }

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use color_eyre::eyre;
+use color_eyre::eyre::{self, WrapErr as _};
 use libghostty_vt::key::{self, Mods};
 use libghostty_vt::kitty::graphics::ImageFormat;
 use libghostty_vt::mode::Mode;
@@ -111,6 +111,7 @@ impl Terminal {
     }
 
     fn new(size: Size, setup: &Setup) -> eyre::Result<Self> {
+        register_png_decoder()?;
         let Size { cols, rows } = size;
         let Setup {
             cell_width,
@@ -388,20 +389,15 @@ fn rows(snapshot: &Snapshot<'_, '_>, colors: &RenderColors) -> eyre::Result<Vec<
 /// The bindings' decoder for kitty images sent as PNG, which libghostty-vt leaves to its embedder.
 static PNG_DECODER: sys::RustPngDecoder = sys::RustPngDecoder::new();
 
-/// Installs the PNG decoder before the first terminal, once per process; later calls return the
-/// first one's result.
+/// Registers the PNG decoder once per process, and returns the first registration's result to
+/// every later call.
 ///
-/// libghostty-vt takes a decoder only once, and only before its first use.
-pub fn install_png_decoder() -> eyre::Result<()> {
-    static INSTALLED: OnceLock<Result<(), String>> = OnceLock::new();
-    INSTALLED
-        .get_or_init(|| {
-            sys::PNG_DECODER
-                .install_with(|| &PNG_DECODER)
-                .map_err(|err| format!("failed to install the PNG decoder: {err}"))
-        })
-        .clone()
-        .map_err(|message| eyre::eyre!(message))
+/// libghostty-vt takes a decoder only before its first use, so every function of this module that
+/// calls into it calls this first.
+fn register_png_decoder() -> eyre::Result<()> {
+    static REGISTERED: OnceLock<Result<(), libghostty_vt::Error>> = OnceLock::new();
+    let registered = *REGISTERED.get_or_init(|| sys::PNG_DECODER.install_with(|| &PNG_DECODER));
+    registered.wrap_err("failed to register the PNG decoder with libghostty-vt")
 }
 
 fn rgb(color: color::Rgb) -> Rgb {
@@ -561,11 +557,13 @@ fn character_key(ch: char) -> Option<KeyCode> {
 
 /// Parses a color in Ghostty's syntax, such as `#rrggbb` or an X11 name.
 pub fn parse_color(value: &str) -> eyre::Result<Rgb> {
+    register_png_decoder()?;
     Ok(rgb(color::Rgb::parse(value)?))
 }
 
 /// Parses a palette entry in Ghostty's syntax, `N=COLOR`, into its index and color.
 pub fn parse_palette_entry(value: &str) -> eyre::Result<(u8, Rgb)> {
+    register_png_decoder()?;
     let (index, color) = color::Palette::parse_palette_entry(value)?;
     Ok((index.0, rgb(color)))
 }
@@ -658,7 +656,6 @@ mod tests {
     /// of copied into each.
     #[googletest::test]
     fn shares_unchanged_images_between_snapshots() -> eyre::Result<()> {
-        install_png_decoder()?;
         let setup = Setup {
             cell_width: 10,
             cell_height: 20,
