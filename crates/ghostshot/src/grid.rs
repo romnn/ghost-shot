@@ -80,7 +80,7 @@ pub struct Source {
     pub height: u32,
 }
 
-/// An image's pixels as unpremultiplied RGBA, row by row.
+/// An image's pixels as premultiplied RGBA, row by row.
 #[derive(Debug, Clone)]
 pub struct Image {
     pub width: u32,

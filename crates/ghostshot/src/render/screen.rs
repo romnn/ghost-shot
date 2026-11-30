@@ -1,16 +1,14 @@
 //! Draws the terminal screen: cell backgrounds, images, text, line art and text decorations.
 
-use std::collections::HashMap;
-
 use color_eyre::eyre;
 
 use tiny_skia::{
-    Color, FilterQuality, LineCap, PathBuilder, Pattern, Pixmap, PremultipliedColorU8, Rect,
+    FilterQuality, LineCap, PathBuilder, Pattern, Pixmap, PixmapRef, PremultipliedColorU8, Rect,
     SpreadMode, Stroke, Transform,
 };
 
 use crate::font::{Fonts, Metrics, Pixels, Style, Typesetter, float};
-use crate::grid::{Cell, Grid, Image, Layer, Placement, Rgb, Underline};
+use crate::grid::{Cell, Grid, Layer, Placement, Rgb, Underline};
 use crate::sprite;
 
 /// The kitty graphics placeholder, whose cells show an image the render state already placed.
@@ -266,40 +264,23 @@ fn curly(pixmap: &mut Pixmap, x: u32, y: u32, span: u32, thickness: u32, color: 
 
 /// Draws the images of `layer`, each scaled to its destination.
 fn draw_images(pixmap: &mut Pixmap, grid: &Grid, layer: Layer) {
-    // An image placed through placeholders comes as one placement per row.
-    let mut images: HashMap<u32, Option<Pixmap>> = HashMap::new();
     for placement in grid
         .placements
         .iter()
         .filter(|placement| placement.layer == layer)
     {
-        let image = images
-            .entry(placement.image_id)
-            .or_insert_with(|| premultiply(&placement.image));
-        if let Some(image) = image {
+        let image = &placement.image;
+        if let Some(image) = PixmapRef::from_bytes(&image.rgba, image.width, image.height) {
             draw_image(pixmap, placement, image);
         }
     }
-}
-
-fn premultiply(image: &Image) -> Option<Pixmap> {
-    let mut pixmap = Pixmap::new(image.width, image.height)?;
-    for (pixel, rgba) in pixmap
-        .pixels_mut()
-        .iter_mut()
-        .zip(image.rgba.as_chunks::<4>().0)
-    {
-        let &[r, g, b, a] = rgba;
-        *pixel = Color::from_rgba8(r, g, b, a).premultiply().to_color_u8();
-    }
-    Some(pixmap)
 }
 
 /// Draws the part of `image` a placement shows, scaled to its destination.
 ///
 /// The whole image is sampled, so the rows of a placeholder placement, each its own placement,
 /// blend across their seams as one image does.
-fn draw_image(pixmap: &mut Pixmap, placement: &Placement, image: &Pixmap) {
+fn draw_image(pixmap: &mut Pixmap, placement: &Placement, image: PixmapRef<'_>) {
     let source = placement.source;
     let (scale_x, scale_y) = (
         float(placement.width) / float(source.width),
@@ -323,7 +304,7 @@ fn draw_image(pixmap: &mut Pixmap, placement: &Placement, image: &Pixmap) {
     );
     let paint = tiny_skia::Paint {
         shader: Pattern::new(
-            image.as_ref(),
+            image,
             SpreadMode::Pad,
             FilterQuality::Bilinear,
             1.0,

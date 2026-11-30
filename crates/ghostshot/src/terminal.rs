@@ -101,6 +101,8 @@ impl Terminal {
     fn placements(&self, snapshot: &Snapshot<'_, '_>) -> eyre::Result<Vec<Placement>> {
         let graphics = self.inner.kitty_graphics()?;
         let mut images: HashMap<u32, Rc<Image>> = HashMap::new();
+        // The images' pixels all stay alive until the screen is drawn, so they share one budget.
+        let mut pixels_left = crate::MAX_PIXELS;
         let mut placements = Vec::new();
         let mut image_iterator = ImageIterator::new()?;
         let mut image_it = image_iterator.update(snapshot)?;
@@ -119,15 +121,15 @@ impl Terminal {
                     continue;
                 };
                 let (width, height) = (stored.width()?, stored.height()?);
-                if u64::from(width) * u64::from(height) > crate::MAX_PIXELS {
-                    eyre::bail!(
-                        "a kitty image of {width}x{height} pixels is larger than ghostshot draws"
-                    );
-                }
+                pixels_left = pixels_left
+                    .checked_sub(u64::from(width) * u64::from(height))
+                    .ok_or_else(|| {
+                        eyre::eyre!("the kitty images are more pixels than ghostshot draws")
+                    })?;
                 let image = Rc::new(Image {
                     width,
                     height,
-                    rgba: to_rgba(stored.format()?, pixels),
+                    rgba: premultiplied(stored.format()?, pixels),
                 });
                 images.insert(id, Rc::clone(&image));
                 image
@@ -248,8 +250,14 @@ fn to_underline(underline: GhosttyUnderline) -> Underline {
     }
 }
 
-/// Converts decoded kitty image pixels to RGBA.
-fn to_rgba(format: ImageFormat, pixels: &[u8]) -> Vec<u8> {
+/// Converts decoded kitty image pixels to premultiplied RGBA.
+fn premultiplied(format: ImageFormat, pixels: &[u8]) -> Vec<u8> {
+    let premultiply = |[r, g, b, a]: [u8; 4]| {
+        let scale = |channel: u8| {
+            u8::try_from((u16::from(channel) * u16::from(a) + 127) / 255).unwrap_or(u8::MAX)
+        };
+        [scale(r), scale(g), scale(b), a]
+    };
     match format {
         ImageFormat::Rgb => pixels
             .as_chunks::<3>()
@@ -262,9 +270,14 @@ fn to_rgba(format: ImageFormat, pixels: &[u8]) -> Vec<u8> {
             .as_chunks::<2>()
             .0
             .iter()
-            .flat_map(|&[v, a]| [v, v, v, a])
+            .flat_map(|&[v, a]| premultiply([v, v, v, a]))
             .collect(),
         // The storage holds PNG images decoded to RGBA.
-        _ => pixels.to_vec(),
+        _ => pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .flat_map(|&rgba| premultiply(rgba))
+            .collect(),
     }
 }

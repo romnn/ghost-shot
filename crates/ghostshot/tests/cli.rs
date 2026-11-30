@@ -265,16 +265,6 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
         &["-", "--margin", "1500000000"][..],
         &["-", "--shadow.blur", "1e30"],
         &["-", "--width", "9000", "--height", "9000"],
-        // A cell squeezed to a sliver still rasterizes its glyph at the font's size.
-        &[
-            "-",
-            "--font.size",
-            "1000",
-            "--scale",
-            "4",
-            "--line-height",
-            "0.01",
-        ],
         // The image fits, but the blur around it does not.
         &[
             "-",
@@ -292,6 +282,23 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
         expect_that!(image, none(), "{args:?}");
         expect_that!(output.status.code(), some(eq(2).or(eq(1))), "{args:?}");
     }
+
+    // A cell squeezed to a sliver still rasterizes its glyph at the font's size.
+    let args = [
+        "-",
+        "--font.size",
+        "1000",
+        "--scale",
+        "4",
+        "--line-height",
+        "0.01",
+    ];
+    let (output, image) = ghostshot("huge-glyph", &args, b"A\n")?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("a glyph")
+    );
 
     // A guessed screen is bounded in cells, however small the font draws them.
     let many = format!("{}{}", "x".repeat(1400), "\nx".repeat(1599));

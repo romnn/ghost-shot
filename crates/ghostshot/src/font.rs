@@ -11,7 +11,7 @@ use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::shape::ShapeContext;
 use swash::text::cluster::{CharCluster, Parser, Status, Token};
 use swash::text::{Codepoint, Script};
-use swash::zeno::Format;
+use swash::zeno::{Bounds, Format};
 use swash::{FontRef, GlyphId};
 
 /// The built-in family's four faces, the variant without ligatures, and the built-in fallback for
@@ -233,7 +233,7 @@ pub struct Glyph {
 }
 
 /// The most pixels one glyph's raster may have, such as 2048 by 2048.
-const MAX_GLYPH_PIXELS: f32 = 4_194_304.0;
+const MAX_GLYPH_PIXELS: u64 = 4_194_304;
 
 /// The most bytes of rasterized glyphs kept for reuse.
 const MAX_CACHED_BYTES: usize = 256 * 1024 * 1024;
@@ -386,27 +386,45 @@ impl<'a> Typesetter<'a> {
             .size(self.fonts.size)
             .hint(false)
             .build();
-        // A glyph's outline can be far larger than its cell, so its size is checked before it is
-        // rasterized; a bitmap strike spans about the font size squared.
-        let bounds = scaler
-            .scale_outline(placed.id)
-            .or_else(|| scaler.scale_color_outline(placed.id))
-            .map(|outline| outline.bounds());
-        let pixels = bounds.map_or(self.fonts.size * self.fonts.size, |bounds| {
-            bounds.width() * bounds.height()
-        });
+        // A glyph can be far larger than its cell, so the source swash would draw it from is
+        // picked here, in swash's order, and its raster measured before anything is allocated.
+        let size = self.fonts.size;
+        let font = face.font();
+        let color_strike = || {
+            font.color_strikes()
+                .find_by_nearest_ppem(ppem(size), placed.id)
+        };
+        let (source, pixels) = if let Some(outline) = scaler
+            .has_color_outlines()
+            .then(|| scaler.scale_color_outline(placed.id))
+            .flatten()
+        {
+            (Source::ColorOutline(0), raster_pixels(outline.bounds()))
+        } else if let Some(strike) = scaler.has_color_bitmaps().then(color_strike).flatten() {
+            // Scaling decodes the strike's bitmap and resizes it to the font size, holding both.
+            // swash keeps a bitmap's size to itself, so it is taken to span at most twice the
+            // strike's size, which emoji fonts' bitmaps stay within; font files are the user's
+            // own, unlike the output they draw.
+            let span = |em: f32| 2 * u64::try_from(round(em)).unwrap_or(u64::MAX);
+            let native = span(f32::from(strike.ppem()));
+            let resized = span(size);
+            (
+                Source::ColorBitmap(StrikeWith::BestFit),
+                native * native + resized * resized,
+            )
+        } else if let Some(outline) = scaler.scale_outline(placed.id) {
+            (Source::Outline, raster_pixels(outline.bounds()))
+        } else {
+            return Ok(None);
+        };
         if pixels > MAX_GLYPH_PIXELS {
             eyre::bail!(
                 "a glyph would be larger than the {MAX_GLYPH_PIXELS} pixels ghostshot draws"
             );
         }
-        let image = Render::new(&[
-            Source::ColorOutline(0),
-            Source::ColorBitmap(StrikeWith::BestFit),
-            Source::Outline,
-        ])
-        .format(Format::Alpha)
-        .render(&mut scaler, placed.id);
+        let image = Render::new(&[source])
+            .format(Format::Alpha)
+            .render(&mut scaler, placed.id);
         let Some(image) = image else {
             return Ok(None);
         };
@@ -432,6 +450,23 @@ impl<'a> Typesetter<'a> {
             },
         }))
     }
+}
+
+/// The whole pixels an outline within `bounds` covers once rasterized, its edges rounded outward.
+fn raster_pixels(bounds: Bounds) -> u64 {
+    let span = |min: f32, max: f32| u64::try_from(round(max.ceil() - min.floor())).unwrap_or(0);
+    span(bounds.min.x, bounds.max.x) * span(bounds.min.y, bounds.max.y)
+}
+
+/// The font size in pixels as the whole pixels per em that bitmap strikes are chosen by.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "font sizes are positive and far below u16::MAX pixels, and swash truncates the same \
+              way when it picks a strike"
+)]
+fn ppem(size: f32) -> u16 {
+    size as u16
 }
 
 /// Divides each pixel's color by its alpha, rounded.
