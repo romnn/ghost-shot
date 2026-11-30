@@ -40,7 +40,7 @@
     <br /><br />
 </p>
 
-ghostshot turns terminal output into PNG images for READMEs and docs. It feeds the bytes to
+ghostshot turns terminal output into PNG or SVG images for READMEs and docs. It feeds the bytes to
 [libghostty-vt](https://github.com/ghostty-org/ghostty), so every escape sequence means what it
 means in a real terminal, kitty graphics images included, and draws them in freeze's window. The
 same input always gives the same bytes.
@@ -56,12 +56,10 @@ same input always gives the same bytes.
 > [!WARNING]
 > ghostshot has no release yet, and its command line may still change.
 
-Works today: ANSI files and standard input to PNG, in freeze's window, with built-in fonts,
-terminal themes and freeze's config files, and commands run in a terminal and driven by a
-scenario. Planned, in order:
-
-1. [SVG output](https://github.com/romnn/ghostshot/issues/4).
-2. [Prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
+Works today: ANSI files and standard input to PNG and SVG, in freeze's window, with built-in
+fonts, terminal themes and freeze's config files, and commands run in a terminal and driven by a
+scenario. Planned:
+[prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
 
 [DESIGN.md](DESIGN.md) has the requirements, the command line and the decisions behind them.
 
@@ -127,7 +125,7 @@ Arguments:
   <INPUT>  The ANSI file to render, or `-` to read standard input
 
 Options:
-  -o, --output <OUTPUT>                 Where to write the PNG [default: ghostshot.png]
+  -o, --output <OUTPUT>                 Where to write the PNG, or SVG for a name ending in `.svg` [default: ghostshot.png]
   -x, --execute <COMMAND>               A command to run in a terminal and capture
       --scenario <FILE>                 Waits, keys and shots that drive `--execute`
       --env <NAME=VALUE>                An environment variable for `--execute`
@@ -267,6 +265,19 @@ JetBrains Mono and [DejaVu Sans Mono](https://dejavu-fonts.github.io) are the fa
 symbols a family lacks, and `--font.fallback` adds more, such as a CJK or color emoji font. A character no font has
 fails the run unless `--allow-missing-glyphs` draws it blank. The fonts' licenses are in
 [`crates/ghostshot/fonts/`](crates/ghostshot/fonts).
+
+## SVG
+
+An output ending in `.svg` writes the same image as SVG, at the PNG's size in pixels:
+
+```bash
+ghostshot styles.ansi -o styles.svg
+```
+
+Text is drawn as glyph outlines, each defined once, so the SVG looks the same in every viewer
+without fonts, but its text cannot be selected. Kitty images and color emoji are embedded as PNG.
+An SVG carries the outlines of the glyphs it shows: the built-in fonts' licenses allow that, and a
+font of your own must too.
 
 ## Compared to freeze
 

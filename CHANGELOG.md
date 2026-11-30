@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- SVG output for an `-o` ending in `.svg`: the PNG's image as vectors, with each glyph's outline
+  defined once, kitty images and color glyphs embedded as PNG, and the shadow as an SVG blur.
 - Run a command in a terminal with `-x`/`--execute` and capture it, answering its queries as
   Ghostty does, optionally driven by a `--scenario` of waits, typed text, keys and shots, with
   `--env`, `--cwd` and `--timeout`.

@@ -13,7 +13,7 @@ use crate::options::{self, Options, Typeface};
 use crate::render::{Rgba, Sides};
 use crate::scenario;
 
-/// Renders terminal output to a PNG, drawn by Ghostty's terminal core in freeze's window.
+/// Renders terminal output to a PNG or SVG, drawn by Ghostty's terminal core in freeze's window.
 ///
 /// The options a config sets apply unless given here.
 #[derive(Debug, Parser)]
@@ -45,7 +45,7 @@ pub struct Cli {
     #[arg(long, value_name = "DURATION", default_value = "30s", value_parser = parse_timeout)]
     pub timeout: Duration,
 
-    /// Where to write the PNG.
+    /// Where to write the PNG, or SVG for a name ending in `.svg`.
     #[arg(short, long, default_value = "ghostshot.png")]
     pub output: PathBuf,
 

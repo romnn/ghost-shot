@@ -19,7 +19,13 @@ fn golden_dir() -> PathBuf {
 /// Runs ghostshot with `args` and `stdin`, writing to a fresh file named after `name`, and returns
 /// the process's output and the image's bytes, if it wrote one.
 fn ghostshot(name: &str, args: &[&str], stdin: &[u8]) -> eyre::Result<(Output, Option<Vec<u8>>)> {
-    let png = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.png"));
+    run(&format!("{name}.png"), args, stdin)
+}
+
+/// Runs ghostshot with `args` and `stdin`, writing to a fresh file named `file`, and returns the
+/// process's output and the file's bytes, if it wrote one.
+fn run(file: &str, args: &[&str], stdin: &[u8]) -> eyre::Result<(Output, Option<Vec<u8>>)> {
+    let png = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
     if png.exists() {
         std::fs::remove_file(&png)?;
     }
@@ -59,6 +65,8 @@ fn golden(name: &str, args: &[&str]) -> eyre::Result<()> {
         again.as_ref() == Some(&image),
         "{name}: a second run wrote different bytes"
     );
+
+    svg_matches_png(name, args, &image)?;
 
     let path = golden_dir().join(format!("{name}.png"));
     if std::env::var_os("GHOSTSHOT_BLESS").is_some() {
@@ -561,7 +569,7 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
         ),
         ("flood", &["-x", "yes", "--timeout", "1s"], "the command"),
         (
-            "held",
+            "ended-held",
             &["-x", r"printf '\033[?2026hpartial'", "--size", "20x2"],
             "synchronized update",
         ),
@@ -738,6 +746,69 @@ fn refuses_shots_that_collide() -> eyre::Result<()> {
 }
 
 /// A decoded PNG's RGBA pixels and its width.
+/// Renders `args` as SVG and checks that it draws what `png` shows, apart from anti-aliasing, and
+/// the same bytes on every run.
+fn svg_matches_png(name: &str, args: &[&str], png: &[u8]) -> eyre::Result<()> {
+    let (output, svg) = run(&format!("{name}.svg"), args, b"")?;
+    let svg = svg.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
+    let (_, again) = run(&format!("{name}-again.svg"), args, b"")?;
+    assert!(
+        again.as_ref() == Some(&svg),
+        "{name}: a second run wrote a different SVG"
+    );
+
+    let tree = resvg::usvg::Tree::from_data(&svg, &resvg::usvg::Options::default())?;
+    let size = tree.size().to_int_size();
+    let mut drawn = resvg::tiny_skia::Pixmap::new(size.width(), size.height())
+        .ok_or_eyre("the SVG has no pixels")?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::identity(),
+        &mut drawn.as_mut(),
+    );
+    let (expected, width) = decode(png)?;
+    assert_eq!(
+        (drawn.width(), drawn.height()),
+        (
+            u32::try_from(width)?,
+            u32::try_from(expected.len() / 4 / width)?
+        ),
+        "{name}: the SVG's size differs from the PNG's"
+    );
+    let premultiply = |&[r, g, b, a]: &[u8; 4]| -> [u8; 4] {
+        let scale = |channel: u8| {
+            u8::try_from((u32::from(channel) * u32::from(a) + 127) / 255).unwrap_or(u8::MAX)
+        };
+        [scale(r), scale(g), scale(b), a]
+    };
+    // Rasterizers anti-alias edges a little differently, so a pixel may differ slightly, and a
+    // few may differ a lot; anything drawn in the wrong place or color differs far more.
+    let mut total = 0_usize;
+    let mut far = 0_usize;
+    let (drawn_pixels, _) = drawn.data().as_chunks::<4>();
+    let (expected_pixels, _) = expected.as_chunks::<4>();
+    for (svg, png) in drawn_pixels.iter().zip(expected_pixels) {
+        let difference = svg
+            .iter()
+            .zip(premultiply(png))
+            .map(|(&svg, png)| svg.abs_diff(png))
+            .max()
+            .unwrap_or_default();
+        total += usize::from(difference);
+        far += usize::from(difference > 64);
+    }
+    let pixels = expected.len() / 4;
+    let review = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-svg.png"));
+    drawn.save_png(&review)?;
+    assert!(
+        total < pixels && far * 1000 < pixels,
+        "{name}: the SVG, drawn in {}, differs from the PNG by {total} over {pixels} pixels, \
+         {far} of them far",
+        review.display()
+    );
+    Ok(())
+}
+
 fn decode(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;
     let mut buffer = vec![0; reader.output_buffer_size().ok_or_eyre("image too large")?];

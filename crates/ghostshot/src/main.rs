@@ -28,6 +28,7 @@ use crate::config::Config;
 use crate::font::{FontOptions, Fonts, Metrics};
 use crate::grid::{Grid, Image, Rgb};
 use crate::options::Settings;
+use crate::render::Format;
 use crate::scenario::Step;
 use crate::session::Session;
 use crate::terminal::{Colors, Setup, Terminal};
@@ -123,12 +124,12 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
         }
     }
 
-    let pngs = match (&cli.execute, &cli.input) {
+    let images = match (&cli.execute, &cli.input) {
         (Some(command), _) => execute(cli, command, themes, &variants)?,
         (None, Some(input)) => replay_all(&read(input)?, cli, &variants)?,
         (None, None) => eyre::bail!("give an input file or a command to --execute"),
     };
-    for Png { path, bytes } in pngs {
+    for ImageFile { path, bytes } in images {
         std::fs::write(&path, bytes)
             .wrap_err_with(|| format!("failed to write {}", path.display()))?;
     }
@@ -177,7 +178,7 @@ fn variant(cli: &Cli, config: &Config, shot: &Shot<'_>) -> eyre::Result<Variant>
 }
 
 /// An image to write and where it goes.
-struct Png {
+struct ImageFile {
     path: PathBuf,
     bytes: Vec<u8>,
 }
@@ -197,14 +198,14 @@ struct Capture<'v> {
 }
 
 /// Replays recorded output once per variant, and renders each.
-fn replay_all(output: &[u8], cli: &Cli, variants: &[Variant]) -> eyre::Result<Vec<Png>> {
+fn replay_all(output: &[u8], cli: &Cli, variants: &[Variant]) -> eyre::Result<Vec<ImageFile>> {
     variants
         .iter()
         .map(|variant| {
             let grid = replay(output, cli.size, &variant.setup())?;
-            Ok(Png {
+            Ok(ImageFile {
                 path: variant.output.clone(),
-                bytes: render_png(&grid, variant, cli)?,
+                bytes: render_image(&grid, variant, cli)?,
             })
         })
         .collect()
@@ -218,7 +219,7 @@ fn execute(
     command: &str,
     themes: &[ThemeChoice],
     variants: &[Variant],
-) -> eyre::Result<Vec<Png>> {
+) -> eyre::Result<Vec<ImageFile>> {
     let argv = shell_words::split(command)
         .map_err(|err| eyre::eyre!("--execute {command:?} does not split into words: {err}"))?;
     let command = pty::Command {
@@ -310,8 +311,8 @@ fn execute(
     captures
         .into_iter()
         .map(|capture| {
-            Ok(Png {
-                bytes: render_png(&capture.grid, capture.variant, cli)?,
+            Ok(ImageFile {
+                bytes: render_image(&capture.grid, capture.variant, cli)?,
                 path: capture.output,
             })
         })
@@ -364,13 +365,14 @@ fn plan<'s>(
     Ok(plan)
 }
 
-/// Draws `grid` with `variant`'s options and fonts into a PNG.
-fn render_png(grid: &Grid, variant: &Variant, cli: &Cli) -> eyre::Result<Vec<u8>> {
+/// Draws `grid` with `variant`'s options and fonts, as PNG or as SVG for an output named `.svg`.
+fn render_image(grid: &Grid, variant: &Variant, cli: &Cli) -> eyre::Result<Vec<u8>> {
     let rendered = render::render(
         grid,
         &variant.fonts,
         variant.metrics,
         &variant.settings.frame,
+        Format::of(&variant.output),
     )?;
     if !rendered.missing.is_empty() && !cli.allow_missing_glyphs {
         eyre::bail!(
@@ -379,7 +381,7 @@ fn render_png(grid: &Grid, variant: &Variant, cli: &Cli) -> eyre::Result<Vec<u8>
             rendered.missing
         );
     }
-    Ok(rendered.png)
+    Ok(rendered.bytes)
 }
 
 /// Reads the bytes at `path`, or standard input when `path` is `-`, at most

@@ -14,7 +14,7 @@ use swash::scale::{Render, ScaleContext, Scaler, Source, StrikeWith};
 use swash::shape::ShapeContext;
 use swash::text::cluster::{CharCluster, Parser, Status, Token};
 use swash::text::{Codepoint, Script};
-use swash::zeno::{Bounds, Format};
+use swash::zeno::{Bounds, Command, Format, PathData as _};
 use swash::{FontRef, GlyphId};
 
 /// A family built into the binary: its names, the first being the one `--font` lists, and its
@@ -280,6 +280,22 @@ pub struct PlacedGlyph {
     pub y: i32,
 }
 
+/// Which glyph of which face, the same wherever it is placed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct GlyphKey {
+    face: usize,
+    id: GlyphId,
+}
+
+impl PlacedGlyph {
+    pub fn key(self) -> GlyphKey {
+        GlyphKey {
+            face: self.face,
+            id: self.id,
+        }
+    }
+}
+
 /// A rasterized glyph and where its top-left corner sits relative to the pen on the baseline.
 pub struct Glyph {
     pub left: i32,
@@ -325,7 +341,7 @@ pub struct Typesetter<'a> {
     metrics: Metrics,
     shape: ShapeContext,
     scale: ScaleContext,
-    glyphs: HashMap<(usize, GlyphId), Option<Rc<Glyph>>>,
+    glyphs: HashMap<GlyphKey, Option<Rc<Glyph>>>,
     /// The bytes of the glyphs in `glyphs`.
     cached_bytes: usize,
 }
@@ -412,13 +428,27 @@ impl<'a> Typesetter<'a> {
         )
     }
 
+    /// The outline of a placed glyph at the font size, in pixels from the pen on the baseline with
+    /// y growing upward, or `None` for a glyph without one.
+    pub fn outline(&mut self, placed: PlacedGlyph) -> Option<Vec<Command>> {
+        let face = self.fonts.faces.get(placed.face)?;
+        let mut scaler = self
+            .scale
+            .builder(face.font())
+            .size(self.fonts.size)
+            .hint(false)
+            .build();
+        let outline = scaler.scale_outline(placed.id)?;
+        Some(outline.path().commands().collect())
+    }
+
     /// Rasterizes a placed glyph, or returns `None` for one without pixels, such as a space.
     ///
     /// # Errors
     ///
     /// Returns an error when the glyph would take more than [`MAX_GLYPH_PIXELS`].
     pub fn glyph(&mut self, placed: PlacedGlyph) -> eyre::Result<Option<Rc<Glyph>>> {
-        let key = (placed.face, placed.id);
+        let key = placed.key();
         if let Some(glyph) = self.glyphs.get(&key) {
             return Ok(glyph.clone());
         }
