@@ -43,6 +43,30 @@ tasks:
         cmds:
             - cargo fixit --workspace --all-features {{.CLI_ARGS}}
 
+    themes:
+        desc: "rebuild the built-in themes from the collection Ghostty pins"
+        vars:
+            RELEASE: release-20261116-150709-494b809
+            SHA256: b9efec975b065de7db27bd34d7a056f491a3726ce14a4a41c53ccdcf2a9a285d
+        cmds:
+            - |
+                set -eu
+                dir=$(mktemp -d)
+                trap 'rm -rf "$dir"' EXIT
+                curl -fsSL -o "$dir/themes.tgz" \
+                    "https://deps.files.ghostty.org/ghostty-themes-{{.RELEASE}}.tgz"
+                echo "{{.SHA256}}  $dir/themes.tgz" | sha256sum -c --quiet
+                tar -xzf "$dir/themes.tgz" -C "$dir"
+                out=crates/ghostshot/themes/ghostty-themes.txt
+                : > "$out"
+                ls "$dir/ghostty" | LC_ALL=C sort | while IFS= read -r name; do
+                    printf '# theme: %s\n' "$name" >> "$out"
+                    # A theme may lack its final line feed, which would join it to the next header.
+                    awk 1 "$dir/ghostty/$name" >> "$out"
+                done
+                curl -fsSL -o crates/ghostshot/themes/LICENSE \
+                    "https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/{{.RELEASE}}/LICENSE"
+
     lint:actions:
         desc: "lint GitHub Actions workflows"
         cmds:

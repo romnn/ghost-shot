@@ -7,8 +7,8 @@ use color_eyre::eyre;
 use libghostty_vt::kitty::graphics::ImageFormat;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::render::{
-    CellIterator, Colors, ImageIterator, ImageLayer, ImageProtocol, RenderState, RowIterator,
-    Snapshot,
+    CellIterator, Colors as RenderColors, ImageIterator, ImageLayer, ImageProtocol, RenderState,
+    RowIterator, Snapshot,
 };
 use libghostty_vt::screen::CellWide;
 use libghostty_vt::style::{StyleColor, Underline as GhosttyUnderline};
@@ -21,20 +21,28 @@ use crate::grid::{Cell, Grid, Image, Layer, Placement, Rgb, Source, Underline};
 /// fits, so the screenshot refuses it instead of losing it.
 const IMAGE_STORAGE_LIMIT: u64 = 320 * 1024 * 1024;
 
-/// A terminal's cell size in pixels and default colors.
+/// A terminal's cell size in pixels and colors.
 #[derive(Debug, Clone, Copy)]
 pub struct Setup {
     pub cell_width: u32,
     pub cell_height: u32,
+    pub colors: Colors,
+}
+
+/// The default foreground and background, and the palette entries that replace Ghostty's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Colors {
     pub foreground: Rgb,
     pub background: Rgb,
+    pub palette: [Option<Rgb>; 256],
 }
 
 /// A terminal of a fixed size in cells and pixels, with kitty graphics on.
 pub struct Terminal {
     inner: libghostty_vt::Terminal<'static, 'static>,
     size: Size,
-    setup: Setup,
+    cell_width: u32,
+    cell_height: u32,
 }
 
 impl Terminal {
@@ -42,14 +50,18 @@ impl Terminal {
     ///
     /// A line feed also returns to the first column, as recorded output with bare line feeds
     /// expects, until the output itself turns that mode off.
-    pub fn new(size: Size, setup: Setup) -> eyre::Result<Self> {
+    pub fn new(size: Size, setup: &Setup) -> eyre::Result<Self> {
         let Size { cols, rows } = size;
         let Setup {
             cell_width,
             cell_height,
-            foreground,
-            background,
-        } = setup;
+            colors:
+                Colors {
+                    foreground,
+                    background,
+                    palette,
+                },
+        } = *setup;
         let mut inner = libghostty_vt::Terminal::new(cols, rows)?;
         // Images have no size in cells without the cells' size in pixels.
         inner.resize(cols, rows, cell_width, cell_height)?;
@@ -61,7 +73,19 @@ impl Terminal {
         // The render state reports default colors only once both are set.
         inner.set_default_fg_color(Some(ghostty_rgb(foreground)))?;
         inner.set_default_bg_color(Some(ghostty_rgb(background)))?;
-        Ok(Self { inner, size, setup })
+        let mut defaults = inner.default_color_palette()?;
+        for (index, color) in (0..=u8::MAX).zip(palette) {
+            if let Some(color) = color {
+                defaults.set(color::PaletteIndex(index), ghostty_rgb(color));
+            }
+        }
+        inner.set_default_color_palette(Some(defaults))?;
+        Ok(Self {
+            inner,
+            size,
+            cell_width,
+            cell_height,
+        })
     }
 
     /// Feeds a program's output to the terminal.
@@ -134,9 +158,9 @@ impl Terminal {
                 images.insert(id, Rc::clone(&image));
                 image
             };
-            let x = i64::from(entry.viewport_col()?) * i64::from(self.setup.cell_width)
+            let x = i64::from(entry.viewport_col()?) * i64::from(self.cell_width)
                 + i64::from(entry.cell_offset_x()?);
-            let y = i64::from(entry.viewport_row()?) * i64::from(self.setup.cell_height)
+            let y = i64::from(entry.viewport_row()?) * i64::from(self.cell_height)
                 + i64::from(entry.cell_offset_y()?);
             placements.push(Placement {
                 layer: match entry.layer()? {
@@ -168,7 +192,7 @@ impl Terminal {
 }
 
 /// The screen's cells, row by row.
-fn rows(snapshot: &Snapshot<'_, '_>, colors: &Colors) -> eyre::Result<Vec<Vec<Cell>>> {
+fn rows(snapshot: &Snapshot<'_, '_>, colors: &RenderColors) -> eyre::Result<Vec<Vec<Cell>>> {
     let palette = colors.palette;
     let resolve = |color: StyleColor| match color {
         StyleColor::None => None,
@@ -248,6 +272,17 @@ fn to_underline(underline: GhosttyUnderline) -> Underline {
         GhosttyUnderline::Dashed => Underline::Dashed,
         _ => Underline::None,
     }
+}
+
+/// Parses a color in Ghostty's syntax, such as `#rrggbb` or an X11 name.
+pub fn parse_color(value: &str) -> eyre::Result<Rgb> {
+    Ok(rgb(color::Rgb::parse(value)?))
+}
+
+/// Parses a palette entry in Ghostty's syntax, `N=COLOR`, into its index and color.
+pub fn parse_palette_entry(value: &str) -> eyre::Result<(u8, Rgb)> {
+    let (index, color) = color::Palette::parse_palette_entry(value)?;
+    Ok((index.0, rgb(color)))
 }
 
 /// Converts decoded kitty image pixels to premultiplied RGBA.

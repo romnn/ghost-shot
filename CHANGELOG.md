@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Terminal themes with `--theme`: Ghostty's collection, built in under its names, or a Ghostty
+  theme file; repeated as `dark=… --theme light=…`, one run writes `shot.png` and `shot-light.png`.
 - Build in Geist Mono, the new default, JetBrains Mono NL, IBM Plex Mono and Source Code Pro, chosen
   with `--font`, which also takes font files; freeze's `--font.family` and `--font.file` still work.
   JetBrains Mono is a fallback for terminal symbols, such as powerline's, that a family lacks.

@@ -39,7 +39,7 @@ enum Kind {
 ///
 /// Returns an error when the output is not UTF-8 lines of text, or needs more than
 /// [`MAX_CELLS`] columns or rows.
-pub fn guess(output: &[u8], setup: Setup) -> eyre::Result<Size> {
+pub fn guess(output: &[u8], setup: &Setup) -> eyre::Result<Size> {
     // A terminal draws a byte that is not UTF-8 as a replacement character, which the probe below
     // would read as a character of some other length.
     let Ok(text) = std::str::from_utf8(output) else {

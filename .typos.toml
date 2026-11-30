@@ -3,6 +3,8 @@ ignore-files = true
 extend-exclude = [
   # Verbatim license texts.
   "LICENSE-*",
+  # Ghostty's theme collection, whose names are the authors' own.
+  "crates/ghostshot/themes/",
 ]
 
 [default]

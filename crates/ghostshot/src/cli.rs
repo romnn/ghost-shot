@@ -1,9 +1,10 @@
 //! The command line, with freeze's names for the window, font and input flags.
 
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
+use color_eyre::eyre;
 
 use crate::font;
 use crate::grid::Rgb;
@@ -25,8 +26,15 @@ pub struct Cli {
     #[arg(long, value_name = "COLSxROWS", value_parser = parse_size)]
     pub size: Option<Size>,
 
-    /// The terminal's background and the window's color, such as `#1e1e2e`; Ghostty's `#282c34`
-    /// by default.
+    /// A terminal theme: a name from Ghostty's collection, such as "Catppuccin Latte", or a
+    /// Ghostty theme file. Repeat it as `<variant>=<theme>` for several images: the first is
+    /// written to `--output`, each other to the same name with `-<variant>` added, such as
+    /// `--theme dark=X --theme light=Y -o shot.png` writing `shot.png` and `shot-light.png`.
+    #[arg(long = "theme", value_name = "[VARIANT=]THEME", value_parser = parse_theme)]
+    pub themes: Vec<ThemeChoice>,
+
+    /// The terminal's background and the window's color, such as `#1e1e2e`; the theme's by
+    /// default.
     #[arg(short, long, value_parser = parse_rgb)]
     pub background: Option<Rgb>,
 
@@ -173,6 +181,77 @@ impl Cli {
             },
         }
     }
+
+    /// The images to render, the first written to `--output` and each other to its name with
+    /// `-<variant>` before the extension.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when a theme after the first has no variant name, or two variants would
+    /// write the same file.
+    pub fn shots(&self) -> eyre::Result<Vec<Shot<'_>>> {
+        let Some((first, others)) = self.themes.split_first() else {
+            return Ok(vec![Shot {
+                theme: None,
+                output: self.output.clone(),
+            }]);
+        };
+        let mut shots = vec![Shot {
+            theme: Some(&first.theme),
+            output: self.output.clone(),
+        }];
+        let mut variants: Vec<String> = first
+            .variant
+            .iter()
+            .map(|variant| variant.to_lowercase())
+            .collect();
+        for choice in others {
+            let Some(variant) = &choice.variant else {
+                eyre::bail!(
+                    "--theme {} needs a variant name, as in `light={}`, since only the first \
+                     theme is written to --output",
+                    choice.theme,
+                    choice.theme
+                );
+            };
+            // Names that differ only in case collide on a case-insensitive file system.
+            if variants.contains(&variant.to_lowercase()) {
+                eyre::bail!("two --theme variants are named {variant}");
+            }
+            variants.push(variant.to_lowercase());
+            shots.push(Shot {
+                theme: Some(&choice.theme),
+                output: with_suffix(&self.output, variant),
+            });
+        }
+        Ok(shots)
+    }
+}
+
+/// A theme and the variant it draws, as `--theme` takes them.
+#[derive(Debug, Clone)]
+pub struct ThemeChoice {
+    pub variant: Option<String>,
+    /// A built-in theme's name or a theme file's path.
+    pub theme: String,
+}
+
+/// An image to render: the theme it draws with and where it goes.
+pub struct Shot<'a> {
+    /// The theme, or none for Ghostty's default colors.
+    pub theme: Option<&'a str>,
+    pub output: PathBuf,
+}
+
+/// `path` with `-<suffix>` before its extension.
+fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.file_stem().unwrap_or_default().to_owned();
+    name.push(format!("-{suffix}"));
+    if let Some(extension) = path.extension() {
+        name.push(".");
+        name.push(extension);
+    }
+    path.with_file_name(name)
 }
 
 /// The built-in family drawn without a font flag.
@@ -191,6 +270,31 @@ pub enum Typeface<'a> {
 pub struct Size {
     pub cols: u16,
     pub rows: u16,
+}
+
+/// Parses `[<variant>=]<theme>`, where a variant name is letters, digits, `-` and `_`, so that it
+/// fits in a file name; a theme whose name has an `=` after such a word is given as `x=<theme>`.
+fn parse_theme(value: &str) -> Result<ThemeChoice, String> {
+    let is_variant = |name: &str| {
+        !name.is_empty()
+            && name
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_'))
+    };
+    let choice = match value.split_once('=') {
+        Some((variant, theme)) if is_variant(variant) => ThemeChoice {
+            variant: Some(variant.to_owned()),
+            theme: theme.to_owned(),
+        },
+        _ => ThemeChoice {
+            variant: None,
+            theme: value.to_owned(),
+        },
+    };
+    if choice.theme.is_empty() {
+        return Err("a theme needs a name or a file".to_owned());
+    }
+    Ok(choice)
 }
 
 fn parse_size(value: &str) -> Result<Size, String> {
