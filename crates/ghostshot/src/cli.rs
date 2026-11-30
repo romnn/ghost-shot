@@ -267,7 +267,7 @@ pub fn shots<'a>(themes: &'a [ThemeChoice], output: &Path) -> eyre::Result<Vec<S
 }
 
 /// A theme and the variant it draws, as `--theme` takes them.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeChoice {
     pub variant: Option<String>,
     /// A built-in theme's name or a theme file's path.

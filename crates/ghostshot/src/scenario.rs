@@ -213,6 +213,11 @@ fn string(chars: &mut impl Iterator<Item = char>) -> eyre::Result<Vec<u8>> {
 mod tests {
     use googletest::prelude::*;
     use indoc::indoc;
+    use proptest::collection::vec;
+    use proptest::prelude::{
+        Just, Strategy, TestCaseError, any, prop_assert, prop_assert_eq, prop_oneof, proptest,
+    };
+    use proptest::sample::{Index, select};
 
     use super::*;
 
@@ -274,6 +279,176 @@ mod tests {
         ] {
             let error = parse(text).err().map(|err| format!("{err:#}"));
             expect_that!(error, some(contains_substring(message)), "{text}");
+        }
+    }
+
+    /// `text` in double quotes, with control characters, quotes and backslashes escaped.
+    fn quote(text: &str) -> String {
+        let escaped: String = text
+            .chars()
+            .map(|ch| match ch {
+                '\x1b' => "\\e".to_owned(),
+                '\r' => "\\r".to_owned(),
+                '\n' => "\\n".to_owned(),
+                '\t' => "\\t".to_owned(),
+                '"' | '\\' => format!("\\{ch}"),
+                _ if ch.is_ascii_control() => format!("\\x{:02x}", u32::from(ch)),
+                _ => ch.to_string(),
+            })
+            .collect();
+        format!("\"{escaped}\"")
+    }
+
+    /// `bytes` in double quotes, every byte that is not printable ASCII as `\xNN`.
+    fn quote_bytes(bytes: &[u8]) -> String {
+        let escaped: String = bytes
+            .iter()
+            .map(|&byte| match byte {
+                b'"' | b'\\' => format!("\\{}", char::from(byte)),
+                _ if byte == b' ' || byte.is_ascii_graphic() => char::from(byte).to_string(),
+                _ => format!("\\x{byte:02X}"),
+            })
+            .collect();
+        format!("\"{escaped}\"")
+    }
+
+    /// The line of a scenario that gives `step`.
+    fn write(step: &Step) -> String {
+        match step {
+            Step::Wait(text) => format!("wait {}", quote(text)),
+            Step::Key(presses) => {
+                let mut line = "key".to_owned();
+                for press in presses {
+                    line.push(' ');
+                    for (held, modifier) in [
+                        (press.ctrl, "ctrl+"),
+                        (press.alt, "alt+"),
+                        (press.shift, "shift+"),
+                    ] {
+                        if held {
+                            line.push_str(modifier);
+                        }
+                    }
+                    line.push_str(&press.name);
+                }
+                line
+            }
+            Step::Settle => "settle".to_owned(),
+            Step::Send(bytes) => match std::str::from_utf8(bytes) {
+                Ok(text) => format!("type {}", quote(text)),
+                Err(_) => format!("send {}", quote_bytes(bytes)),
+            },
+            Step::Sleep(duration) => format!("sleep {}ms", duration.as_millis()),
+            Step::Shot(name) => format!("shot {name}"),
+        }
+    }
+
+    fn step() -> impl Strategy<Value = Step> {
+        let press = (
+            select(vec![
+                "down", "enter", "esc", "f12", "space", "a", "Z", "7", "é", "/",
+            ]),
+            any::<[bool; 3]>(),
+        )
+            .prop_map(|(name, [ctrl, alt, shift])| KeyPress {
+                name: name.to_owned(),
+                ctrl,
+                alt,
+                shift,
+            });
+        prop_oneof![
+            any::<String>().prop_map(Step::Wait),
+            vec(press, 1..4).prop_map(Step::Key),
+            Just(Step::Settle),
+            any::<String>().prop_map(|text| Step::Send(text.into_bytes())),
+            vec(any::<u8>(), 0..12).prop_map(Step::Send),
+            (0..100_000_u64).prop_map(|millis| Step::Sleep(Duration::from_millis(millis))),
+            "[a-zA-Z0-9_-]{1,12}".prop_map(Step::Shot),
+        ]
+    }
+
+    /// A generated scenario: its steps, and its text with comments, blank lines and indents.
+    #[derive(Debug, Clone)]
+    struct Scenario {
+        steps: Vec<Step>,
+        text: String,
+    }
+
+    fn scenario() -> impl Strategy<Value = Scenario> {
+        vec((step(), 0..4_u8), 0..12).prop_map(|decorated| {
+            let mut text = String::new();
+            for (step, decoration) in &decorated {
+                let line = write(step);
+                let line = match decoration {
+                    0 => line,
+                    1 => format!("{line}  # a \"comment\""),
+                    2 => format!(" \t{line}"),
+                    _ => format!("# {line}\n\n{line}"),
+                };
+                text.push_str(&line);
+                text.push('\n');
+            }
+            Scenario {
+                steps: decorated.into_iter().map(|(step, _)| step).collect(),
+                text,
+            }
+        })
+    }
+
+    proptest! {
+        /// Any text parses or is refused with an error naming one of its lines, and never panics.
+        #[test]
+        fn names_the_line_of_any_error(
+            text in prop_oneof![
+                any::<String>(),
+                "((wait|type|send|key|settle|sleep|shot|#)? ?[a-z0-9+\"\\\\ ]{0,10}\n){0,5}",
+            ],
+        ) {
+            if let Err(err) = parse(&text) {
+                let message = format!("{err:#}");
+                let lines = text.lines().count();
+                prop_assert!(
+                    (1..=lines).any(|number| message.starts_with(&format!("line {number}: "))),
+                    "{message}"
+                );
+            }
+        }
+
+        /// A scenario gives back exactly the steps it was written from.
+        #[test]
+        fn reads_the_steps_a_scenario_gives(Scenario { steps, text } in scenario()) {
+            let parsed = parse(&text).map_err(|err| TestCaseError::fail(format!("{err:#}")))?;
+            prop_assert_eq!(parsed, steps, "{}", text);
+        }
+
+        /// A line that is not a command is refused by its number.
+        #[test]
+        fn names_the_line_of_a_mistake(
+            Scenario { text, .. } in scenario(),
+            mistake in select(vec![
+                r#"pause "x""#,
+                "key dwon",
+                r#"type "open"#,
+                "sleep 5",
+                "shot ../x",
+                r#"send "\xZZ""#,
+                r#""text" wait"#,
+                "settle now",
+                "key",
+                "wait",
+                r#"type "\xff""#,
+            ]),
+            at in any::<Index>(),
+        ) {
+            let mut lines: Vec<&str> = text.lines().collect();
+            let at = at.index(lines.len() + 1);
+            lines.insert(at, mistake);
+            let error = parse(&lines.join("\n")).err().map(|err| format!("{err:#}"));
+            let named = format!("line {}: ", at + 1);
+            prop_assert!(
+                error.as_ref().is_some_and(|error| error.starts_with(&named)),
+                "{mistake} on {named}gives {error:?}"
+            );
         }
     }
 }

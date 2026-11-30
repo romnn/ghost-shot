@@ -16,6 +16,7 @@ actionlint = "latest"
 "aqua:rustsec/rustsec/cargo-audit" = "latest"
 "github:est31/cargo-udeps" = "latest"
 "github:rust-cross/cargo-zigbuild" = "latest"
+"cargo:cargo-fuzz" = "latest"
 
 # Zig builds libghostty-vt: its build script runs `zig build` on Ghostty's sources, which need
 # Zig 0.17. The pin moves with the Ghostty commit the libghostty-vt bindings pin.

@@ -140,3 +140,170 @@ fn escape(text: &str) -> Option<(Kind, usize)> {
         .contains(';')
         .then_some((Kind::Other, 4 + fields.len() + end))
 }
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use clap::Parser as _;
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+    use proptest::sample::select;
+
+    use super::*;
+    use crate::cli::{Cli, Shot};
+    use crate::config::Config;
+    use crate::{Variant, fuzz};
+
+    /// Pieces of line-oriented output that move the cursor or act where it is: tabs, carriage
+    /// returns, backspaces, combining marks, and an erase in the default background.
+    const MOVES: [&str; 5] = ["\t", "\r", "\x08", "\u{301}", "\x1b[49m\x1b[K"];
+
+    /// Other pieces of line-oriented output: wide characters, bells, styles and a link's end.
+    const PIECES: [&str; 13] = [
+        "漢",
+        "😀",
+        "e\u{301}",
+        "\x07",
+        "\x1b[1;31m",
+        "\x1b[0m",
+        "\x1b[m",
+        "\x1b[38;5;123m",
+        "\x1b[48;2;1;2;3m",
+        "\x1b[4:3m",
+        "\x1b[7m",
+        "\x1b[2;3;9m",
+        "\x1b]8;;\x07",
+    ];
+
+    /// Output that does more than write lines, which only looks right at the size it was
+    /// recorded at: cursor motion, modes, erasing more than the rest of the line or in a color,
+    /// images, titles and other controls.
+    const REFUSED: [&str; 18] = [
+        "\x1b[2A",
+        "\x1b[5;5H",
+        "\x1b[3G",
+        "\x1b[?25l",
+        "\x1b[?1049h",
+        "\x1b[2J",
+        "\x1b[1K",
+        "\x1b[2K",
+        "\x1b[41m\x1b[K",
+        "\x1b_Gf=24,s=1,v=1,a=T;AAAA\x1b\\",
+        "\x1b]0;title\x07",
+        "\x1b7",
+        "\x1bM",
+        "\x0b",
+        "\x0c",
+        "\x0e",
+        "\u{85}",
+        "\x1b[10;20r",
+    ];
+
+    /// Recorded output: lines of text, and the line end after the last one, if any.
+    #[derive(Debug, Clone)]
+    struct Output {
+        /// The lines, the last of which does not end in a line feed.
+        body: String,
+        end: &'static str,
+    }
+
+    impl Output {
+        fn bytes(&self) -> Vec<u8> {
+            format!("{}{}", self.body, self.end).into_bytes()
+        }
+    }
+
+    fn piece() -> impl Strategy<Value = String> {
+        prop_oneof![
+            3 => "[a-z ]{1,4}",
+            3 => select(&MOVES[..]).prop_map(str::to_owned),
+            2 => select(&PIECES[..]).prop_map(str::to_owned),
+            1 => "[a-z]{1,6}".prop_map(|host| format!("\x1b]8;id=1;https://{host}\x1b\\")),
+        ]
+    }
+
+    fn line(pieces: std::ops::Range<usize>) -> impl Strategy<Value = String> {
+        vec(piece(), pieces).prop_map(|pieces| pieces.concat())
+    }
+
+    fn output() -> impl Strategy<Value = Output> {
+        let lines = vec((line(0..6), select(vec!["\n", "\r\n"])), 0..4);
+        // The last line is never empty, so that a line feed before it is not the final one.
+        (lines, line(1..6), select(vec!["", "\n", "\r\n"])).prop_map(|(lines, last, end)| {
+            let mut body: String = lines
+                .into_iter()
+                .map(|(line, separator)| line + separator)
+                .collect();
+            body.push_str(&last);
+            Output { body, end }
+        })
+    }
+
+    thread_local! {
+        /// ghostshot's default image with the built-in fonts, loaded once per test process.
+        static VARIANT: Variant = {
+            let cli = Cli::try_parse_from(["ghostshot", "-"]).expect("parse the defaults");
+            let shot = Shot {
+                variant: None,
+                theme: None,
+                output: PathBuf::new(),
+            };
+            crate::variant(&cli, &Config::default(), &shot).expect("load the built-in fonts")
+        };
+    }
+
+    /// Renders `output` as the command line does, without a size and with the size the guess
+    /// finds for its lines.
+    fn renders_as_with_the_guessed_size(output: &Output) -> eyre::Result<()> {
+        // The built-in fonts lack many characters, and the comparison only needs their cells.
+        let cli = Cli::try_parse_from(["ghostshot", "-", "--allow-missing-glyphs"])?;
+        VARIANT.with(|variant| {
+            let setup = variant.setup();
+            let size = guess(output.body.as_bytes(), &setup)?;
+            let bytes = output.bytes();
+            let guessed =
+                crate::render_image(&crate::replay(&bytes, None, &setup)?, variant, &cli)?;
+            let given =
+                crate::render_image(&crate::replay(&bytes, Some(size), &setup)?, variant, &cli)?;
+            eyre::ensure!(
+                guessed == given,
+                "the image differs from the one at {size:?}"
+            );
+            Ok(())
+        })
+    }
+
+    proptest! {
+        // Each case draws two images, so fewer cases keep the tests fast.
+        #![proptest_config(ProptestConfig::with_cases(32))]
+
+        /// Without a size, lines of text render byte for byte as with the size guessed for them.
+        #[test]
+        fn renders_lines_as_at_the_guessed_size(output in output()) {
+            renders_as_with_the_guessed_size(&output)
+                .map_err(|err| TestCaseError::fail(format!("{err:#}")))?;
+        }
+    }
+
+    proptest! {
+        /// Lines of text get a size, at which they show what a larger screen shows in the same
+        /// cells, with nothing beyond them, so the right margin never took part.
+        #[test]
+        fn guesses_a_size_that_cuts_nothing_off(output in output()) {
+            prop_assert!(fuzz::guess(&output.bytes()), "{:?} has no size", output.bytes());
+        }
+
+        /// Output with any sequence beyond writing lines needs its size given.
+        #[test]
+        fn refuses_output_beyond_lines(
+            before in output(),
+            refused in select(&REFUSED[..]),
+            after in output(),
+        ) {
+            let output = format!("{}{}{refused}{}", before.body, before.end, after.body);
+            let setup = VARIANT.with(Variant::setup);
+            prop_assert!(guess(output.as_bytes(), &setup).is_err(), "{output:?} has a size");
+        }
+    }
+}

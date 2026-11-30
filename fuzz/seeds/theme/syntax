@@ -1,0 +1,7 @@
+# a comment
+
+palette = 240=#d0d7de
+background=white
+foreground = rgb:12/34/56
+cursor-color = #000
+selection-background = #abc

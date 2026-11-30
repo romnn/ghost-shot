@@ -1,0 +1,5 @@
+# Build output, fuzzing artifacts and the corpus libFuzzer grows; the seeds are committed.
+/target
+/artifacts
+/coverage
+/corpus

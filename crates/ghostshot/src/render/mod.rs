@@ -34,7 +34,7 @@ pub struct Sides {
 }
 
 /// The window around the screen and the space around the window, with lengths in points.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
     /// The pixels per point.
     pub scale: f32,
@@ -52,14 +52,14 @@ pub struct Frame {
     pub shadow: Shadow,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Border {
     pub radius: f32,
     pub width: f32,
     pub color: Rgb,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shadow {
     /// The standard deviation of the blur.
     pub blur: f32,

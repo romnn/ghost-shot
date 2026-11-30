@@ -38,6 +38,6 @@ jobs:
             - uses: Swatinem/rust-cache@v2
               with:
                   cache-on-failure: true
-            # No doc-tests: the workspace has only a binary crate, which rustdoc does not test.
+            # No doc-tests: the library exists for the binary and the fuzz targets, and has no examples.
             - name: Feature-combination tests
               run: task test:fc

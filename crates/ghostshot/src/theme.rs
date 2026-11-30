@@ -45,7 +45,11 @@ fn built_in(name: &str) -> Option<impl Iterator<Item = &'static str>> {
 ///
 /// The cursor and selection keys are accepted for the sake of existing themes, but have no effect,
 /// since a screenshot shows neither.
-fn parse<'a>(lines: impl Iterator<Item = &'a str>, defaults: &Colors) -> eyre::Result<Colors> {
+///
+/// # Errors
+///
+/// Returns an error naming the line of the first entry that does not parse.
+pub fn parse<'a>(lines: impl Iterator<Item = &'a str>, defaults: &Colors) -> eyre::Result<Colors> {
     let mut colors = *defaults;
     for (number, line) in (1..).zip(lines) {
         let line = line.trim();
@@ -83,6 +87,10 @@ fn parse_line(line: &str, colors: &mut Colors) -> eyre::Result<()> {
 mod tests {
     use googletest::prelude::*;
     use indoc::indoc;
+    use proptest::collection::vec;
+    use proptest::prelude::{
+        Just, Strategy, TestCaseError, any, prop_assert, prop_assert_eq, prop_oneof, proptest,
+    };
 
     use super::*;
     use crate::grid::Rgb;
@@ -174,5 +182,145 @@ mod tests {
             err(anything())
         );
         Ok(())
+    }
+
+    /// A line of a theme file.
+    #[derive(Debug, Clone)]
+    enum Line {
+        Palette {
+            index: u8,
+            color: Rgb,
+        },
+        Foreground(Rgb),
+        Background(Rgb),
+        /// A key that is accepted and has no effect.
+        Cursor(Rgb),
+        Comment,
+        Blank,
+    }
+
+    fn rgb() -> impl Strategy<Value = Rgb> {
+        any::<[u8; 3]>().prop_map(|[r, g, b]| Rgb { r, g, b })
+    }
+
+    fn line() -> impl Strategy<Value = Line> {
+        prop_oneof![
+            4 => (any::<u8>(), rgb()).prop_map(|(index, color)| Line::Palette { index, color }),
+            1 => rgb().prop_map(Line::Foreground),
+            1 => rgb().prop_map(Line::Background),
+            1 => rgb().prop_map(Line::Cursor),
+            1 => Just(Line::Comment),
+            1 => Just(Line::Blank),
+        ]
+    }
+
+    /// Writes `line` with `equals` between its key and value, and hex digits in upper case when
+    /// `upper` is set.
+    fn write(line: &Line, equals: &str, upper: bool) -> String {
+        let hex = |Rgb { r, g, b }: Rgb| {
+            let hex = format!("#{r:02x}{g:02x}{b:02x}");
+            if upper { hex.to_uppercase() } else { hex }
+        };
+        match line {
+            Line::Palette { index, color } => format!("palette{equals}{index}={}", hex(*color)),
+            Line::Foreground(color) => format!("foreground{equals}{}", hex(*color)),
+            Line::Background(color) => format!("  background{equals}{}", hex(*color)),
+            Line::Cursor(color) => format!("cursor-color{equals}{}", hex(*color)),
+            Line::Comment => "# palette = 0=#000000".to_owned(),
+            Line::Blank => " ".to_owned(),
+        }
+    }
+
+    /// A generated theme file: its lines and its text.
+    #[derive(Debug, Clone)]
+    struct Theme {
+        lines: Vec<Line>,
+        text: String,
+    }
+
+    /// Theme files of generated lines, written with varied spacing, case and line ends.
+    fn theme() -> impl Strategy<Value = Theme> {
+        let written = (
+            line(),
+            proptest::sample::select(vec!["=", " = ", "= ", " ="]),
+            any::<bool>(),
+        );
+        let end = proptest::sample::select(vec!["\n", "\r\n"]);
+        (vec(written, 0..24), end).prop_map(|(written, end)| Theme {
+            text: written
+                .iter()
+                .map(|(line, equals, upper)| write(line, equals, *upper) + end)
+                .collect(),
+            lines: written.into_iter().map(|(line, _, _)| line).collect(),
+        })
+    }
+
+    /// The colors `lines` set over [`DEFAULTS`], the last of each winning.
+    fn colors(lines: &[Line]) -> Colors {
+        let mut colors = DEFAULTS;
+        for line in lines {
+            match *line {
+                Line::Palette { index, color } => colors.palette[usize::from(index)] = Some(color),
+                Line::Foreground(color) => colors.foreground = color,
+                Line::Background(color) => colors.background = color,
+                Line::Cursor(_) | Line::Comment | Line::Blank => {}
+            }
+        }
+        colors
+    }
+
+    proptest! {
+        /// Any text parses or is refused with an error naming one of its lines, and never panics.
+        #[test]
+        fn names_the_line_of_any_error(
+            text in prop_oneof![
+                any::<String>(),
+                "((palette|foreground|background|cursor-color|#)? ?=? ?[0-9a-zA-Z#=:/ ]{0,10}\n){0,5}",
+            ],
+        ) {
+            if let Err(err) = parse(text.lines(), &DEFAULTS) {
+                let message = format!("{err:#}");
+                let lines = text.lines().count();
+                prop_assert!(
+                    (1..=lines).any(|number| message.starts_with(&format!("line {number}: "))),
+                    "{message}"
+                );
+            }
+        }
+
+        /// A theme file sets exactly the colors its lines give.
+        #[test]
+        fn reads_the_colors_a_theme_sets(Theme { lines, text } in theme()) {
+            let parsed = parse(text.lines(), &DEFAULTS)
+                .map_err(|err| TestCaseError::fail(format!("{err:#}")))?;
+            prop_assert_eq!(parsed, colors(&lines), "{}", text);
+        }
+
+        /// A line that is not a theme color is refused by its number.
+        #[test]
+        fn names_the_line_of_a_mistake(
+            Theme { lines, text } in theme(),
+            mistake in proptest::sample::select(vec![
+                "bold-color = #ffffff",
+                "palette = 256=#000000",
+                "palette = 3",
+                "foreground = notacolor",
+                "background = #12345",
+                "background",
+            ]),
+            at in any::<proptest::sample::Index>(),
+        ) {
+            let mut text_lines: Vec<&str> = text.lines().collect();
+            let at = at.index(lines.len() + 1);
+            text_lines.insert(at, mistake);
+            let error = parse(text_lines.into_iter(), &DEFAULTS)
+                .err()
+                .map(|err| format!("{err:#}"));
+            let named = format!("line {}: ", at + 1);
+            prop_assert!(
+                error.as_ref().is_some_and(|error| error.starts_with(&named)),
+                "{mistake} on {named}gives {error:?}"
+            );
+        }
     }
 }

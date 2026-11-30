@@ -45,6 +45,30 @@ jobs:
             - name: Lint (all feature combinations × targets)
               run: task lint:fc
 
+    fuzz:
+        runs-on: ubuntu-24.04
+        timeout-minutes: 60
+        steps:
+            - uses: actions/checkout@v7
+            - name: Install Rust nightly
+              uses: dtolnay/rust-toolchain@nightly
+            - uses: jdx/mise-action@v5
+              with:
+                  # The lockfile is written by this mise or newer.
+                  version: 2026.11.15
+                  install: false
+                  cache: true
+                  env: false
+            # mise builds cargo-fuzz with the Rust toolchain installed above.
+            - run: mise install task zig cargo:cargo-fuzz
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  workspaces: fuzz
+                  cache-on-failure: true
+            # The targets only need to keep compiling here; fuzzing runs locally (fuzz/README.md).
+            - name: Build the fuzz targets
+              run: task fuzz:build
+
     spellcheck:
         runs-on: ubuntu-24.04
         timeout-minutes: 10
