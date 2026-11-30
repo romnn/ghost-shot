@@ -241,12 +241,13 @@ switching a terminal screenshot is replacing the program name:
 | `-o --output .svg/.png`                                                                   | same                                                                                                                                                                          |
 | `-x --execute "cmd"`                                                                      | same, in a PTY of `--size` (default: as wide as needed, freeze's 80 only if asked), no shell unless the string needs one                                                      |
 | `-c --config base\|full\|user\|<file>`                                                    | same JSON keys and presets; `user` is `~/.config/ghostshot/user.json`                                                                                                         |
-| `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same; background defaults to the theme's                                                                                                                                      |
+| `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same, in points; background defaults to the theme's, padding to 20 on every side                                                                                              |
 | `-r --border.radius`, `--border.width`, `--border.color`                                  | same                                                                                                                                                                          |
 | `--shadow.blur`, `--shadow.x`, `--shadow.y`                                               | same, plus `--shadow.color #rrggbbaa`                                                                                                                                         |
 | `--font.family`, `--font.file`, `--font.size`, `--line-height`                            | same; `--font.file` takes up to four faces (bold and italic told apart by the font's own style bits) and `--font.fallback` more; `--font.family` names a built-in family only |
 
-New flags: `--size <cols>x<rows>` (default for files: the widest line and the line count),
+New flags: `--size <cols>x<rows>` (default for files: the widest line and the line count, for
+output that looks the same in a terminal one cell larger; other output needs `--size`),
 `--theme [<variant>=]<name\|file>` (repeatable), `--scale` (pixels per point, default 2),
 `--scenario <file>`, `--env K=V`, `--cwd`, `--timeout`.
 
@@ -359,15 +360,12 @@ renderer.
 
 ## 13. Spike results
 
-The spike in `crates/ghostshot/src/` (about 800 lines) is milestone 1. Commands, with `<fonts>` a
-directory holding JetBrains Mono NL's four `.ttf` faces:
+The spike in `crates/ghostshot/src/` (about 800 lines) was milestone 1, with `<fonts>` a directory
+holding JetBrains Mono NL's four `.ttf` faces.
 
-```bash
-mise install                    # zig 0.17.1
-cargo build --release
-target/release/ghostshot screen <file.ansi> 150x44 --fonts <fonts> --text <file.txt> --png out.png
-target/release/ghostshot images --fonts <fonts> --png images.png
-```
+`ghostshot screen <file.ansi> 150x44 --fonts <fonts>` rendered a recorded screen and
+`ghostshot images --fonts <fonts>` a built-in kitty graphics demo; milestone 2 replaced both with the
+command line of section 7.
 
 - **Build.** `libghostty-vt` from libghostty-rs `4466c0f` (Ghostty `vt-1.0.2`) built with Zig
   0.17.1 on the first try, statically linked, with no changes. The release

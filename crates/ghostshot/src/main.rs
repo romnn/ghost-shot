@@ -1,234 +1,185 @@
-//! Spike: feed a recorded terminal screen or a kitty graphics stream to libghostty-vt, read back its
-//! cells and image placements, and render them to a PNG.
-//!
-//! ```text
-//! ghostshot screen <file.ansi> <COLS>x<ROWS> --fonts <dir> [--text <expected.txt>] [--png <out.png>]
-//! ghostshot images --fonts <dir> [--png <out.png>]
-//! ```
-//!
-//! `--fonts` names a directory with `JetBrainsMonoNL-{Regular,Bold,Italic,BoldItalic}.ttf`.
+//! ghostshot turns terminal output into deterministic PNG images: libghostty-vt emulates the
+//! terminal, and the screen is drawn in freeze's window with pinned fonts.
 
+mod cli;
+mod font;
 mod grid;
 mod render;
+mod sprite;
+mod terminal;
 
-use std::path::PathBuf;
+use std::io::Read as _;
+use std::path::Path;
 use std::process::ExitCode;
 
-use libghostty_vt::{Terminal, sys};
+use clap::Parser as _;
+use color_eyre::eyre::{self, WrapErr as _};
 
-use crate::grid::Grid;
-use crate::render::Fonts;
+use crate::cli::{Cli, Size};
+use crate::font::{FontOptions, Fonts, Metrics};
+use crate::grid::{Grid, Rgb};
+use crate::terminal::{Setup, Terminal};
 
-/// The font size in pixels: 14 points drawn at twice the pixels, as code-review's screenshots are.
-const FONT_SIZE: f32 = 28.0;
+/// Ghostty's default colors.
+const DEFAULT_FOREGROUND: Rgb = Rgb {
+    r: 0xff,
+    g: 0xff,
+    b: 0xff,
+};
+const DEFAULT_BACKGROUND: Rgb = Rgb {
+    r: 0x28,
+    g: 0x2c,
+    b: 0x34,
+};
 
-type Error = Box<dyn std::error::Error>;
+/// The columns a tab moves the cursor at most.
+const TAB_WIDTH: usize = 8;
 
 fn main() -> ExitCode {
-    match run() {
-        Ok(code) => code,
-        Err(error) => {
-            eprintln!("ghostshot: {error}");
+    let cli = Cli::parse();
+    let written = screenshot(&cli).and_then(|png| {
+        std::fs::write(&cli.output, png)
+            .wrap_err_with(|| format!("failed to write {}", cli.output.display()))
+    });
+    match written {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("ghostshot: {err:#}");
             ExitCode::FAILURE
         }
     }
 }
 
-fn run() -> Result<ExitCode, Error> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let option = |name: &str| {
-        args.iter()
-            .position(|arg| arg == name)
-            .and_then(|at| args.get(at + 1))
-            .map(PathBuf::from)
+/// Renders the output `cli` names into a PNG.
+fn screenshot(cli: &Cli) -> eyre::Result<Vec<u8>> {
+    let output = read(&cli.input)?;
+    let fonts = Fonts::load(&FontOptions {
+        family: &cli.font_family,
+        files: &cli.font_files,
+        fallbacks: &cli.font_fallbacks,
+        size: cli.font_size * cli.scale,
+    })?;
+    let metrics = fonts.metrics(cli.line_height)?;
+    let colors = Colors {
+        foreground: DEFAULT_FOREGROUND,
+        background: cli.background.unwrap_or(DEFAULT_BACKGROUND),
     };
-    let fonts_dir = option("--fonts")
-        .ok_or("--fonts <dir> names the directory with JetBrains Mono NL's four .ttf faces")?;
-    let fonts = Fonts::load(&fonts_dir, FONT_SIZE)?;
-    let metrics = fonts.metrics()?;
-    let cell = (metrics.cell_width, metrics.cell_height);
-    println!("cell: {}x{} px", cell.0, cell.1);
-
-    // Kitty images may arrive as PNG, which libghostty-vt hands to a decoder the host installs.
-    sys::PNG_DECODER.install_with(|| Box::leak(Box::new(sys::RustPngDecoder::new())))?;
-
-    let mut code = ExitCode::SUCCESS;
-    let grid = match args.first().map(String::as_str) {
-        Some("screen") => {
-            let (Some(file), Some(size)) = (args.get(1), args.get(2)) else {
-                return Err("usage: ghostshot screen <file.ansi> <COLS>x<ROWS>".into());
-            };
-            let (cols, rows) = size.split_once('x').ok_or("size is <COLS>x<ROWS>")?;
-            let (cols, rows): (u16, u16) = (cols.parse()?, rows.parse()?);
-            let mut terminal = terminal(cols, rows, cell)?;
-            terminal.vt_write(&screen_bytes(&std::fs::read(file)?));
-            let grid = Grid::read(&terminal, cell)?;
-            if let Some(expected) = option("--text") {
-                let expected = std::fs::read_to_string(expected)?;
-                let actual = grid.text();
-                if actual == expected {
-                    println!("text: all {} rows match", grid.rows.len());
-                } else {
-                    for (row, (a, e)) in actual.lines().zip(expected.lines()).enumerate() {
-                        if a != e {
-                            println!("row {row} differs:\n  got  {a:?}\n  want {e:?}");
-                        }
-                    }
-                    code = ExitCode::FAILURE;
-                }
-            }
-            summarize(&grid);
-            grid
-        }
-        Some("images") => {
-            let mut terminal = terminal(40, 12, cell)?;
-            terminal.vt_write(&images_stream());
-            let grid = Grid::read(&terminal, cell)?;
-            print!("{}", grid.text());
-            grid
-        }
-        _ => return Err("usage: ghostshot screen|images ...".into()),
-    };
-    for placement in &grid.placements {
-        println!(
-            "image placement: layer {:?} z {} at ({}, {}) px, {}x{} px, source {:?} of a {}x{} image",
-            placement.layer,
-            placement.z,
-            placement.x,
-            placement.y,
-            placement.width,
-            placement.height,
-            placement.source,
-            placement.image_width,
-            placement.image_height,
+    let grid = replay(&output, cli.size, metrics, colors)?;
+    let rendered = render::render(&grid, &fonts, metrics, &cli.frame())?;
+    if !rendered.missing.is_empty() && !cli.allow_missing_glyphs {
+        eyre::bail!(
+            "no font has a glyph for {:?}; add a font that has with --font.fallback, or draw \
+             blanks with --allow-missing-glyphs",
+            rendered.missing
         );
     }
-    if let Some(png) = option("--png") {
-        let (bytes, missing) = render::render(&grid, &fonts)?;
-        std::fs::write(&png, bytes)?;
-        println!("wrote {}", png.display());
-        if !missing.is_empty() {
-            println!("no glyph for: {missing:?}");
-        }
+    Ok(rendered.png)
+}
+
+/// Reads the bytes at `path`, or standard input when `path` is `-`.
+fn read(path: &Path) -> eyre::Result<Vec<u8>> {
+    if path == Path::new("-") {
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .read_to_end(&mut bytes)
+            .wrap_err("failed to read standard input")?;
+        Ok(bytes)
+    } else {
+        std::fs::read(path).wrap_err_with(|| format!("failed to read {}", path.display()))
     }
-    Ok(code)
 }
 
-/// A terminal of `cols` by `rows` cells of `cell` pixels with kitty graphics on.
-fn terminal<'a>(cols: u16, rows: u16, cell: (u32, u32)) -> Result<Terminal<'a, 'a>, Error> {
-    let mut terminal = Terminal::new(cols, rows)?;
-    // Images have no size without the cells' pixel size.
-    terminal.resize(cols, rows, cell.0, cell.1)?;
-    terminal.set_kitty_image_storage_limit(Some(64 * 1024 * 1024))?;
-    Ok(terminal)
+/// The terminal's default colors.
+#[derive(Debug, Clone, Copy)]
+struct Colors {
+    foreground: Rgb,
+    background: Rgb,
 }
 
-/// A screen dump's bytes as a terminal must receive them: each line feed a new line, and no line
-/// feed after the last row, which would scroll the first row away.
-fn screen_bytes(dump: &[u8]) -> Vec<u8> {
-    let dump = dump.strip_suffix(b"\n").unwrap_or(dump);
-    let mut bytes = Vec::with_capacity(dump.len() + dump.len() / 64);
-    for &byte in dump {
-        if byte == b'\n' {
-            bytes.push(b'\r');
-        }
-        bytes.push(byte);
-    }
-    bytes
-}
-
-/// Prints what the grid holds beyond its text, to show the styles came through.
-fn summarize(grid: &Grid) {
-    let cells = grid.rows.iter().flatten();
-    let count = |test: fn(&grid::Cell) -> bool| cells.clone().filter(|cell| test(cell)).count();
-    let mut colors: Vec<_> = cells
-        .clone()
-        .flat_map(|cell| [cell.fg, cell.bg])
-        .map(|c| (c.r, c.g, c.b))
-        .collect();
-    colors.sort_unstable();
-    colors.dedup();
-    println!(
-        "cells: {} bold, {} italic, {} underlined, {} wide, {} distinct colors",
-        count(|cell| cell.bold),
-        count(|cell| cell.italic),
-        count(|cell| cell.underline),
-        count(|cell| cell.wide),
-        colors.len(),
-    );
-}
-
-/// A program's output that shows two kitty images the two ways programs place them.
+/// Replays recorded output in a terminal of `size`, or of the size the output needs.
 ///
-/// Image 7 is placed at the cursor with `a=T` over 10 by 4 cells.
-/// Image 9 gets a virtual placement (`U=1`) of 6 by 3 cells and shows wherever the program writes
-/// its Unicode placeholder cells, as review-tui and ratatui-image draw images: U+10EEEE with the
-/// image's ID in the foreground color and the row and column as combining diacritics.
-fn images_stream() -> Vec<u8> {
-    // The first kitty row and column diacritics, for indices 0 to 5.
-    const DIACRITICS: [char; 6] = [
-        '\u{0305}', '\u{030D}', '\u{030E}', '\u{0310}', '\u{0312}', '\u{033D}',
-    ];
-    let gradient = |width: u32, height: u32, tint: [u8; 3]| -> Vec<u8> {
-        (0..height)
-            .flat_map(|y| {
-                (0..width).flat_map(move |x| {
-                    let shade =
-                        |c: u8, t: u32| u8::try_from(u32::from(c) * t / 255).unwrap_or(u8::MAX);
-                    let (tx, ty) = (x * 255 / (width - 1), y * 255 / (height - 1));
-                    [
-                        shade(tint[0], tx),
-                        shade(tint[1], ty),
-                        shade(tint[2], 255 - tx),
-                        255,
-                    ]
-                })
-            })
-            .collect()
+/// Without a size, the terminal has a row per line and as many columns as the longest line can
+/// fill, and the screen is cropped to the columns actually used.
+/// Output that moves the cursor or erases to the edge of the screen looks different in a terminal
+/// of another size, so a replay one cell larger must give the same screen, or the size is
+/// required.
+fn replay(
+    output: &[u8],
+    size: Option<Size>,
+    metrics: Metrics,
+    colors: Colors,
+) -> eyre::Result<Grid> {
+    // The line feed that ends the last line would scroll the first row off the screen.
+    let output = output
+        .strip_suffix(b"\r\n")
+        .or_else(|| output.strip_suffix(b"\n"))
+        .unwrap_or(output);
+    let screen = |cols: usize, rows: usize| -> eyre::Result<Grid> {
+        let mut terminal = Terminal::new(Setup {
+            cols: u16::try_from(cols)?,
+            rows: u16::try_from(rows)?,
+            cell_width: metrics.cell_width,
+            cell_height: metrics.cell_height,
+            foreground: colors.foreground,
+            background: colors.background,
+        })?;
+        terminal.write(output);
+        terminal.grid()
     };
-    let mut out = String::new();
-    out.push_str(
-        "\x1b[1mkitty graphics\x1b[0m: \x1b[3mdirect\x1b[0m and \x1b[4mplaceholder\x1b[0m\r\n",
-    );
-    out.push_str("\x1b_Ga=T,f=32,i=7,s=16,v=8,c=10,r=4,q=2;");
-    out.push_str(&base64(&gradient(16, 8, [255, 255, 255])));
-    out.push_str("\x1b\\");
-    out.push_str("\x1b[6;1H\x1b[32mwide: 漢字 combining: e\u{0301}\x1b[39m\r\n");
-    out.push_str("\x1b_Ga=T,U=1,f=32,i=9,s=12,v=6,c=6,r=3,q=2;");
-    out.push_str(&base64(&gradient(12, 6, [255, 128, 0])));
-    out.push_str("\x1b\\");
-    for (row, row_mark) in DIACRITICS.iter().take(3).enumerate() {
-        // Move to row 8 + row, column 4, and set the image ID as the foreground color.
-        out.push_str("\x1b[");
-        out.push_str(&(8 + row).to_string());
-        out.push_str(";4H\x1b[38;5;9m");
-        for col_mark in DIACRITICS {
-            out.push('\u{10EEEE}');
-            out.push(*row_mark);
-            out.push(col_mark);
-        }
-        out.push_str("\x1b[39m");
+    if let Some(Size { cols, rows }) = size {
+        return screen(usize::from(cols), usize::from(rows));
     }
-    out.into_bytes()
+    if output.is_empty() {
+        eyre::bail!("the input is empty; give a screen size with --size to render a blank one");
+    }
+
+    let lines = output.split(|&byte| byte == b'\n');
+    let rows = lines.clone().count();
+    let bound = lines.map(columns_bound).max().unwrap_or(0);
+    let mut grid = screen(bound, rows)?;
+    let mut larger = screen(bound + 1, rows + 1)?;
+    let cols = grid.used_columns();
+    let same_width = larger.used_columns() == cols;
+    grid.truncate(cols, rows);
+    larger.truncate(cols, rows);
+    if !same_width || grid.rows != larger.rows {
+        eyre::bail!(
+            "the output moves the cursor or erases to the screen's edge, so its screen size \
+             cannot be guessed; give it with --size"
+        );
+    }
+    Ok(grid)
 }
 
-/// Standard base64 with padding, which the kitty graphics protocol carries its payload in.
-fn base64(bytes: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let value = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |acc, (i, &b)| acc | u32::from(b) << (16 - 8 * i));
-        // Four 6-bit symbols per 3 bytes, `=` for the symbols past a short final chunk.
-        for (i, shift) in [18, 12, 6, 0].into_iter().enumerate() {
-            let sextet = usize::try_from(value >> shift & 63).unwrap_or(0);
-            match ALPHABET.get(sextet) {
-                Some(&symbol) if i <= chunk.len() => out.push(char::from(symbol)),
-                _ => out.push('='),
-            }
+/// The most columns `line` can fill: a column per byte of text, which a character never takes
+/// fewer bytes than columns for, and [`TAB_WIDTH`] per tab.
+///
+/// Escape sequences fill no columns.
+/// Those that move the cursor are left to the replay check in [`replay`].
+fn columns_bound(line: &[u8]) -> usize {
+    let mut columns = 0;
+    let mut bytes = line.iter().copied().peekable();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'\t' => columns += TAB_WIDTH,
+            0x1b => match bytes.next() {
+                // A control sequence ends at its final byte, `@` to `~`.
+                Some(b'[') => {
+                    bytes.by_ref().find(|byte| (0x40..=0x7e).contains(byte));
+                }
+                // A string ends at BEL or ST, `ESC \`: OSC, DCS, APC (kitty graphics), PM, SOS.
+                Some(b']' | b'P' | b'_' | b'^' | b'X') => {
+                    while let Some(byte) = bytes.next() {
+                        if byte == 0x07 || byte == 0x1b && bytes.next_if_eq(&b'\\').is_some() {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            },
+            0x00..=0x1f | 0x7f => {}
+            _ => columns += 1,
         }
     }
-    out
+    columns
 }

@@ -14,6 +14,10 @@ repository = "https://github.com/romnn/ghostshot"
 # Unreleased: the render state's image list needs libghostty-vt 1.0, which no crates.io release
 # of the bindings carries yet. This rev builds Ghostty's vt-1.0.2 tag.
 libghostty-vt = { git = "https://github.com/uzaaft/libghostty-rs", rev = "4466c0f", features = ["png"] }
+clap = { version = "4.6.1", features = ["derive"] }
+color-eyre = "0.6.5"
+googletest = "0.14.2"
+png = "0.18.1"
 swash = "0.2.10"
 tiny-skia = "0.11.4"
 
