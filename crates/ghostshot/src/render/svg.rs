@@ -146,15 +146,33 @@ pub fn render(
 struct Svg {
     defs: String,
     body: String,
-    /// The number of each glyph outline defined so far, or `None` for a glyph without one.
-    outlines: HashMap<GlyphKey, Option<usize>>,
-    /// The number of each color glyph defined so far.
-    color_glyphs: HashMap<GlyphKey, usize>,
+    /// How each glyph drawn so far is drawn.
+    glyphs: HashMap<GlyphKey, GlyphDef>,
+    /// The number of each grayscale bitmap glyph defined so far, in each color it was drawn in.
+    tinted: HashMap<Tint, usize>,
     /// The number of each line-art character defined so far.
     sprites: HashMap<SpriteKey, usize>,
     /// The number of each kitty image defined so far, by the image the grid shares between its
     /// placements.
     images: HashMap<*const Image, usize>,
+}
+
+/// How a glyph is drawn: the definition of its outline or color pixels, as the PNG draws them.
+#[derive(Debug, Clone, Copy)]
+enum GlyphDef {
+    Outline(usize),
+    Color(usize),
+    /// A grayscale bitmap from the font, defined once per color the text has.
+    Bitmap,
+    /// A glyph that shows nothing.
+    Nothing,
+}
+
+/// A grayscale bitmap glyph in a color.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct Tint {
+    glyph: GlyphKey,
+    color: Rgb,
 }
 
 /// A line-art character in a cell of a width, one or two columns.
@@ -284,72 +302,44 @@ impl Surface for Svg {
         y: i32,
         paint: Paint,
     ) -> eyre::Result<()> {
-        // Rasterizing picks the source the PNG draws, and shows whether the glyph has any pixels.
-        let Some(glyph) = typesetter.glyph(placed)? else {
-            return Ok(());
-        };
         let key = placed.key();
-        let id = match &glyph.pixels {
-            Pixels::Mask(_) if glyph.outline => {
-                let number = if let Some(&number) = self.outlines.get(&key) {
-                    number
-                } else {
-                    let path = typesetter
-                        .outline(placed)
-                        .and_then(|path| glyph_path(&path));
-                    let number = path.map(|path| {
-                        let number = self.outlines.len();
-                        write!(
-                            self.defs,
-                            r#"<path id="g{number}" d="{}"/>"#,
-                            path_data(&path)
-                        );
-                        number
-                    });
-                    self.outlines.insert(key, number);
-                    number
+        let def = if let Some(&def) = self.glyphs.get(&key) {
+            def
+        } else {
+            let def = self.define_glyph(typesetter, placed)?;
+            self.glyphs.insert(key, def);
+            def
+        };
+        let id = match def {
+            GlyphDef::Nothing => return Ok(()),
+            GlyphDef::Outline(number) => format!("g{number}"),
+            GlyphDef::Color(number) => format!("c{number}"),
+            GlyphDef::Bitmap => {
+                let tint = Tint {
+                    glyph: key,
+                    color: paint.color,
                 };
-                let Some(number) = number else {
-                    return Ok(());
-                };
-                format!("g{number}")
-            }
-            // A grayscale bitmap from the font takes the text's color, so it is embedded in it.
-            Pixels::Mask(alpha) => {
-                let Paint {
-                    color: Rgb { r, g, b },
-                    ..
-                } = paint;
-                let rgba: Vec<u8> = alpha.iter().flat_map(|&a| [r, g, b, a]).collect();
-                write!(
-                    self.body,
-                    r#"<image x="{}" y="{}" width="{}" height="{}"{} xlink:href=""#,
-                    x + glyph.left,
-                    y - glyph.top,
-                    glyph.width,
-                    glyph_height(glyph.width, alpha.len())?,
-                    opacity("opacity", paint.opacity),
-                );
-                push_data_uri(&mut self.body, &color_png(glyph.width, &rgba)?);
-                write!(self.body, r#""/>"#);
-                return Ok(());
-            }
-            Pixels::Color(rgba) => {
-                let next = self.color_glyphs.len();
-                let number = *self.color_glyphs.entry(key).or_insert(next);
+                let next = self.tinted.len();
+                let number = *self.tinted.entry(tint).or_insert(next);
                 if number == next {
-                    write!(
-                        self.defs,
-                        r#"<image id="c{number}" x="{}" y="{}" width="{}" height="{}" xlink:href=""#,
-                        glyph.left,
-                        -glyph.top,
-                        glyph.width,
-                        glyph_height(glyph.width, rgba.len() / 4)?,
-                    );
-                    push_data_uri(&mut self.defs, &color_png(glyph.width, rgba)?);
-                    write!(self.defs, r#""/>"#);
+                    let Some(glyph) = typesetter.glyph(placed)? else {
+                        return Ok(());
+                    };
+                    let Pixels::Mask(alpha) = &glyph.pixels else {
+                        return Ok(());
+                    };
+                    let Rgb { r, g, b } = paint.color;
+                    let rgba: Vec<u8> = alpha.iter().flat_map(|&a| [r, g, b, a]).collect();
+                    let image = Bitmap {
+                        id: format!("b{number}"),
+                        left: glyph.left,
+                        top: glyph.top,
+                        width: glyph.width,
+                        rgba: &rgba,
+                    };
+                    image.define(&mut self.defs)?;
                 }
-                format!("c{number}")
+                format!("b{number}")
             }
         };
         // A `fill` colors an outline and leaves an image as it is.
@@ -359,6 +349,76 @@ impl Surface for Svg {
             hex(paint.color),
             opacity("opacity", paint.opacity),
         );
+        Ok(())
+    }
+}
+
+impl Svg {
+    /// Decides how a glyph is drawn, from the source the PNG draws it from, and defines its
+    /// outline or color pixels.
+    fn define_glyph(
+        &mut self,
+        typesetter: &mut Typesetter<'_>,
+        placed: PlacedGlyph,
+    ) -> eyre::Result<GlyphDef> {
+        // Rasterizing picks the source the PNG draws, and shows whether the glyph has any pixels.
+        let Some(glyph) = typesetter.glyph(placed)? else {
+            return Ok(GlyphDef::Nothing);
+        };
+        match &glyph.pixels {
+            Pixels::Mask(_) if glyph.outline => {
+                let Some(path) = typesetter
+                    .outline(placed)
+                    .and_then(|path| glyph_path(&path))
+                else {
+                    return Ok(GlyphDef::Nothing);
+                };
+                let number = self.glyphs.len();
+                write!(
+                    self.defs,
+                    r#"<path id="g{number}" d="{}"/>"#,
+                    path_data(&path)
+                );
+                Ok(GlyphDef::Outline(number))
+            }
+            Pixels::Mask(_) => Ok(GlyphDef::Bitmap),
+            Pixels::Color(rgba) => {
+                let number = self.glyphs.len();
+                let image = Bitmap {
+                    id: format!("c{number}"),
+                    left: glyph.left,
+                    top: glyph.top,
+                    width: glyph.width,
+                    rgba,
+                };
+                image.define(&mut self.defs)?;
+                Ok(GlyphDef::Color(number))
+            }
+        }
+    }
+}
+
+/// A glyph's unpremultiplied RGBA pixels, `width` per row, placed relative to the pen on the
+/// baseline.
+struct Bitmap<'a> {
+    id: String,
+    left: i32,
+    top: i32,
+    width: u32,
+    rgba: &'a [u8],
+}
+
+impl Bitmap<'_> {
+    /// Defines the pixels as an embedded PNG.
+    fn define(&self, defs: &mut String) -> eyre::Result<()> {
+        let height = glyph_height(self.width, self.rgba.len() / 4)?;
+        write!(
+            defs,
+            r#"<image id="{}" x="{}" y="{}" width="{}" height="{height}" xlink:href=""#,
+            self.id, self.left, -self.top, self.width,
+        );
+        push_data_uri(defs, &color_png(self.width, self.rgba)?);
+        write!(defs, r#""/>"#);
         Ok(())
     }
 }

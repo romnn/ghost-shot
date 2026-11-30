@@ -1,7 +1,7 @@
 //! Draws the terminal screen: cell backgrounds, images, text, line art and text decorations.
 //!
 //! One walk over the grid decides what is drawn where and in which order; a [`Surface`] draws it,
-//! as a PNG's pixels or an SVG's elements, and each surface draws every shape by the same rules.
+//! as a PNG's pixels or an SVG's elements.
 
 use color_eyre::eyre;
 

@@ -4,7 +4,6 @@
 //! float paths may round a level differently elsewhere.
 //! Run with `GHOSTSHOT_BLESS=1` to write new golden images after reviewing the change.
 
-use std::collections::HashMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -746,13 +745,19 @@ fn refuses_shots_that_collide() -> eyre::Result<()> {
     Ok(())
 }
 
-/// A decoded PNG's RGBA pixels and its width.
 /// The side of the square tiles an SVG's rasterization is compared with the PNG over, in pixels.
 const TILE: usize = 8;
 
 /// The most a tile may differ on average, out of 255: anti-aliasing stays below it, while a
 /// missing braille dot differs by about 60 over its tile.
 const MAX_TILE_DIFFERENCE: usize = 16;
+
+/// The difference summed over one tile's pixels.
+#[derive(Debug, Clone, Default)]
+struct Tile {
+    difference: usize,
+    pixels: usize,
+}
 
 /// Renders `args` as SVG and checks that it draws what `png` shows, apart from anti-aliasing, and
 /// the same bytes on every run.
@@ -789,34 +794,48 @@ fn svg_matches_png(name: &str, args: &[&str], png: &[u8]) -> eyre::Result<()> {
         };
         [scale(r), scale(g), scale(b), a]
     };
-    // Rasterizers anti-alias edges a little differently, so pixels along an edge differ a little;
-    // a shape drawn in the wrong place or color differs far more over the tile it falls in.
+    // Rasterizers anti-alias edges a little differently, so pixels along an edge differ a little.
+    // A shape drawn in the wrong place differs far more over the tile it falls in, and a wrong
+    // color, even a slightly wrong one, over the whole image.
     let (drawn_pixels, _) = drawn.data().as_chunks::<4>();
     let (expected_pixels, _) = expected.as_chunks::<4>();
-    let mut tiles: HashMap<(usize, usize), usize> = HashMap::new();
+    let columns = width.div_ceil(TILE);
+    let mut tiles = vec![Tile::default(); columns * (expected_pixels.len() / width).div_ceil(TILE)];
+    let mut total = 0;
     for (index, (svg, png)) in drawn_pixels.iter().zip(expected_pixels).enumerate() {
         let difference = svg
             .iter()
             .zip(premultiply(png))
-            .map(|(&svg, png)| svg.abs_diff(png))
+            .map(|(&svg, png)| usize::from(svg.abs_diff(png)))
             .max()
             .unwrap_or_default();
-        *tiles
-            .entry((index % width / TILE, index / width / TILE))
-            .or_default() += usize::from(difference);
+        total += difference;
+        if let Some(tile) = tiles.get_mut(index / width / TILE * columns + index % width / TILE) {
+            tile.difference += difference;
+            tile.pixels += 1;
+        }
     }
-    let worst = tiles.values().max().copied().unwrap_or_default() / (TILE * TILE);
-    if worst > MAX_TILE_DIFFERENCE {
+    let worst = tiles
+        .iter()
+        .map(|tile| tile.difference / tile.pixels.max(1))
+        .max()
+        .unwrap_or_default();
+    // Anti-aliasing averages well under a level over the whole image.
+    let mean_over_one = total >= expected_pixels.len();
+    if worst > MAX_TILE_DIFFERENCE || mean_over_one {
         let review = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-svg.png"));
         drawn.save_png(&review)?;
         eyre::bail!(
-            "{name}: the SVG, drawn in {}, differs from the PNG by {worst} on average over a tile",
-            review.display()
+            "{name}: the SVG, drawn in {}, differs from the PNG by {worst} on average over a \
+             tile, and by {total} over {} pixels",
+            review.display(),
+            expected_pixels.len()
         );
     }
     Ok(())
 }
 
+/// A decoded PNG's RGBA pixels and its width.
 fn decode(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;
     let mut buffer = vec![0; reader.output_buffer_size().ok_or_eyre("image too large")?];
