@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use color_eyre::eyre::{self, WrapErr as _};
-use swash::scale::image::Content;
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
+use skrifa::raw::TableProvider as _;
+use swash::scale::image::{Content, Image};
+use swash::scale::{Render, ScaleContext, Scaler, Source, StrikeWith};
 use swash::shape::ShapeContext;
 use swash::text::cluster::{CharCluster, Parser, Status, Token};
 use swash::text::{Codepoint, Script};
@@ -388,47 +389,28 @@ impl<'a> Typesetter<'a> {
             .build();
         // A glyph can be far larger than its cell, so each source swash would draw it from is
         // measured before it is rasterized, in swash's order, and the first that renders wins.
-        let size = self.fonts.size;
-        let mut sources = Vec::with_capacity(3);
-        if let Some(outline) = scaler
-            .has_color_outlines()
-            .then(|| scaler.scale_color_outline(placed.id))
-            .flatten()
+        let id = placed.id;
+        let mut image = None;
+        if scaler.has_color_outlines()
+            && let Some(outline) = scaler.scale_color_outline(id)
         {
-            sources.push(Measured {
-                source: Source::ColorOutline(0),
-                pixels: raster_pixels(outline.bounds()),
-            });
+            let pixels = raster_pixels(outline.bounds());
+            image = render(&mut scaler, Source::ColorOutline(0), pixels, id)?;
         }
-        if scaler.has_color_bitmaps()
-            && let Some(pixels) = color_bitmap_pixels(face, size, placed.id)
+        if image.is_none()
+            && scaler.has_color_bitmaps()
+            && let Some(pixels) = color_bitmap_pixels(face, self.fonts.size, id)
         {
-            sources.push(Measured {
-                source: Source::ColorBitmap(StrikeWith::BestFit),
-                pixels,
-            });
+            let source = Source::ColorBitmap(StrikeWith::BestFit);
+            image = render(&mut scaler, source, pixels, id)?;
         }
-        if let Some(outline) = scaler.scale_outline(placed.id) {
-            sources.push(Measured {
-                source: Source::Outline,
-                pixels: raster_pixels(outline.bounds()),
-            });
+        if image.is_none()
+            && let Some(outline) = scaler.scale_outline(id)
+        {
+            let pixels = raster_pixels(outline.bounds());
+            image = render(&mut scaler, Source::Outline, pixels, id)?;
         }
-        let mut rendered = None;
-        for Measured { source, pixels } in sources {
-            if pixels > MAX_GLYPH_PIXELS {
-                eyre::bail!(
-                    "a glyph would be larger than the {MAX_GLYPH_PIXELS} pixels ghostshot draws"
-                );
-            }
-            rendered = Render::new(&[source])
-                .format(Format::Alpha)
-                .render(&mut scaler, placed.id);
-            if rendered.is_some() {
-                break;
-            }
-        }
-        let Some(image) = rendered else {
+        let Some(image) = image else {
             return Ok(None);
         };
         let placement = image.placement;
@@ -455,10 +437,19 @@ impl<'a> Typesetter<'a> {
     }
 }
 
-/// A source a glyph can be drawn from and the pixels its raster takes.
-struct Measured {
+/// Rasterizes a glyph from `source`, whose raster takes `pixels`.
+fn render(
+    scaler: &mut Scaler<'_>,
     source: Source,
     pixels: u64,
+    id: GlyphId,
+) -> eyre::Result<Option<Image>> {
+    if pixels > MAX_GLYPH_PIXELS {
+        eyre::bail!("a glyph would be larger than the {MAX_GLYPH_PIXELS} pixels ghostshot draws");
+    }
+    Ok(Render::new(&[source])
+        .format(Format::Alpha)
+        .render(scaler, id))
 }
 
 /// The pixels scaling a glyph's color bitmap to `size` takes: the decoded bitmap of the strike
@@ -469,14 +460,60 @@ fn color_bitmap_pixels(face: &Face, size: f32, id: GlyphId) -> Option<u64> {
         .color_strikes()
         .find_by_nearest_ppem(ppem(size), id)?;
     let font = skrifa::FontRef::from_index(&face.data, 0).ok()?;
-    let glyph = skrifa::bitmap::BitmapStrikes::new(&font)
+    let glyph = skrifa::GlyphId::new(u32::from(id));
+    let Dimensions { width, height } = skrifa::bitmap::BitmapStrikes::new(&font)
         .iter()
-        .find(|candidate| round(candidate.ppem()) == i32::from(strike.ppem()))?
-        .get(skrifa::GlyphId::new(u32::from(id)))?;
+        .find(|candidate| round(candidate.ppem()) == i32::from(strike.ppem()))
+        .and_then(|strike| strike.get(glyph))
+        .map(|bitmap| Dimensions {
+            width: bitmap.width,
+            height: bitmap.height,
+        })
+        .or_else(|| sbix_alias_size(&font, strike.ppem(), glyph))?;
     let scale = size / f32::from(strike.ppem());
     let resized = |length: u32| u64::try_from(round(float(length) * scale)).unwrap_or(u64::MAX);
-    let (width, height) = (glyph.width, glyph.height);
     Some(u64::from(width) * u64::from(height) + resized(width) * resized(height))
+}
+
+/// A bitmap's width and height in pixels.
+struct Dimensions {
+    width: u32,
+    height: u32,
+}
+
+/// The size of the PNG an `sbix` glyph's `dupe` record points at, which swash follows and skrifa
+/// does not.
+fn sbix_alias_size(
+    font: &skrifa::FontRef<'_>,
+    ppem: u16,
+    glyph: skrifa::GlyphId,
+) -> Option<Dimensions> {
+    let sbix = font.sbix().ok()?;
+    let strike = sbix
+        .strikes()
+        .iter()
+        .filter_map(Result::ok)
+        .find(|strike| strike.ppem() == ppem)?;
+    let alias = strike.glyph_data(glyph).ok()??;
+    if alias.graphic_type() != skrifa::Tag::new(b"dupe") {
+        return None;
+    }
+    let &[high, low, ..] = alias.data() else {
+        return None;
+    };
+    let target = skrifa::GlyphId::new(u32::from(u16::from_be_bytes([high, low])));
+    let png = strike.glyph_data(target).ok()??;
+    // A PNG's IHDR chunk holds its width and height after the 16 bytes of signature and chunk
+    // header.
+    let dimension = |at: usize| {
+        Some(u32::from_be_bytes(
+            png.data().get(at..at + 4)?.try_into().ok()?,
+        ))
+    };
+    Some(Dimensions {
+        width: dimension(16)?,
+        height: dimension(20)?,
+    })
 }
 
 /// The whole pixels an outline within `bounds` covers once rasterized, its edges rounded outward.
