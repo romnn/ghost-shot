@@ -182,6 +182,10 @@ shot healthcheck
 ghostshot -x "micromux --config demo.yaml" --size 146x22 --scenario docs.scenario -o docs/out.png
 ```
 
+The other steps are `settle`, which waits until the screen holds still, `send "\e[<0;32;12M"` for
+raw bytes such as a mouse report, and `sleep 200ms`. One step goes on each line, `#` starts a
+comment, and strings take the escapes `\e`, `\r`, `\n`, `\t`, `\\`, `\"` and `\xNN`.
+
 `TERM` is `xterm-256color` and `COLORTERM` `truecolor`; `--env` sets more. The command is split into
 words as a shell does but run without one, so shell syntax needs `sh -c "…"`.
 

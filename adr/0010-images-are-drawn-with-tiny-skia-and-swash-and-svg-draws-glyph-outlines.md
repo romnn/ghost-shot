@@ -8,8 +8,9 @@ A screenshot must be the same bytes on every run and machine of a target, with n
 libraries involved.
 Drawing a terminal needs anti-aliased paths for the window, image compositing with scaling and a
 clip, PNG encoding, and glyphs: shaped grapheme clusters, color emoji, and outlines for SVG.
-freeze drew through resvg, with fonts resolved inside the SVG renderer, which is how it ended up
-drawing italic in the regular face.
+freeze writes SVG and converts it with an SVG renderer (`rsvg-convert` when installed, otherwise
+resvg), which resolves fonts itself; in the comparison in the README, that drew italic in the
+regular face.
 
 ## Decision
 
@@ -18,22 +19,24 @@ swash reads only the font files ghostshot passes it, shapes clusters, rasterizes
 hinting, renders COLR and bitmap color glyphs, and gives outlines for SVG.
 Glyph coverage is blended in 8-bit premultiplied integer arithmetic, not floats.
 
-SVG draws the same layout: rects for backgrounds, each glyph once as a path in `<defs>`, line art
-and kitty images defined once, glyphs that come from a font's bitmaps embedded as PNG, and the
-shadow as `feGaussianBlur`.
-One walk over the grid gives both formats the same shapes in the same order.
+SVG draws the same layout: rects for backgrounds, each outline glyph once as a path in `<defs>`,
+line art and kitty images defined once, color glyphs (bitmaps from the font, and COLR outlines
+rasterized as the PNG draws them) embedded as PNG, and the shadow as `feGaussianBlur`.
+The two formats share the layout and one walk over the screen's cells, so the screen's shapes come
+in the same order; each draws the window, shadow and background itself.
 
 Rejected: cosmic-text (a layout engine with system font discovery through fontdb, the wrong default
-for determinism, and a terminal grid needs no layout), ab_glyph and fontdue (no color glyphs, no
-shaping), resvg via SVG (fonts resolved in the middle, as in freeze), and skia-safe (a C++ build).
+for determinism, and a terminal grid needs no layout), ab_glyph (it reads embedded color bitmaps,
+but shaping and COLR rendering would need separate code) and fontdue (no color glyphs, no shaping), resvg via SVG (fonts resolved in the middle, as in freeze), and skia-safe (a C++ build).
 
 ## Consequences
 
 Output depends only on the grid, the options and the pinned fonts.
 tiny-skia's float paths (path anti-aliasing, image scaling) may differ by a level between
 architectures, so byte-identical output is promised per target.
-SVG text is outlines, so it looks the same in every viewer without fonts but cannot be selected,
-and it carries the outlines of the glyphs it shows, which the built-in fonts' licenses allow.
+SVG text is outlines, so it needs no installed fonts but cannot be selected, and it carries the
+outlines of the glyphs it shows, which the built-in fonts' licenses allow.
+Each viewer rasterizes an SVG's paths, images and blur itself.
 A viewer resamples a scaled kitty image with its own filter, so its edges can differ slightly from
 the PNG's.
 

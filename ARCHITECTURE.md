@@ -5,37 +5,48 @@ every run. The decisions behind it are recorded in [adr/](adr).
 
 ## The pipeline
 
+There are three ways in, and all of them end in a `Grid` per theme variant:
+
 ```text
-input ─┬─ ANSI file / stdin ───────────┐
-       └─ command in a PTY ─ scenario ─┤ bytes
-                 ▲ replies, keys       ▼
-        libghostty-vt terminal (cols × rows, cell pixels, theme colors)
-                                       │ render state: cells, styles, resolved colors,
-                                       │ image placements and kitty image pixels
-                                       ▼
-                                     Grid  (plain data, one per theme variant)
-                                       ▼
-                               render ─┬─ PNG (tiny-skia, swash)
-                                       └─ SVG (the same shapes as vectors)
+ANSI file / stdin ───────────────────────────────┐
+command without --size ─ runs to its end ─ output ┴─ replayed in a fresh terminal per variant ─┐
+command with --size ─ scenario steps ─ live terminal ─ read at each shot, once per variant ────┤
+                                                                                               ▼
+                                                    Grid (plain data: cells, colors, images)
+                                                                                               ▼
+                                                    render ─┬─ PNG (tiny-skia, swash)
+                                                            └─ SVG
 ```
 
-`Grid` is the seam: everything before it is terminal emulation, everything after it is drawing,
-and the renderer is tested with grids alone. A grid is read once per theme variant: libghostty-vt
-resolves indexed colors when it is read, so ghostshot sets each variant's palette on the terminal
-and reads again. A running command runs once and sees the first variant's colors.
+- **Recorded output** is written into a libghostty-vt terminal in one call, at `--size` or at the
+  size `size` guesses for lines of text, and read once. Each theme variant replays it in a terminal
+  of its own colors.
+- **A command without `--size`** runs to its end in a terminal wide enough for any guess; its
+  output is then replayed as a file's is.
+- **A command with `--size`** runs once in a live terminal that answers its queries. At each shot,
+  the screen is read once per variant with that variant's palette set on the terminal, and the
+  first variant's colors are restored, so the program sees the first variant's colors throughout.
+
+`Grid` is the renderer's input: everything before it is terminal emulation, everything after it is
+drawing, and it holds no libghostty-vt types.
 
 ## Modules
 
-All in the `ghostshot` crate:
+`main.rs` only calls `run` in `lib.rs`, the crate root, which resolves each image's options and
+fonts, chooses one of the three ways in, and writes the images. The library is not published: the
+command line is the only interface
+([ADR 2](adr/0002-libghostty-vt-comes-from-a-pinned-git-revision-and-ghostshot-ships-only-as-a-cli.md)).
+Its modules:
 
 - `cli`: the command line, with freeze's flag names.
 - `config`: freeze's JSON configs, the `base` and `full` presets, and per-variant options.
 - `options`: an image's options, resolved from the defaults, the config, its variant and the flags,
-  each overriding the one before ([ADR 8](adr/0008-a-config-is-read-only-when-asked-for-and-flags-override-it-option-by-option.md)).
+  each overriding the one before
+  ([ADR 8](adr/0008-a-config-is-read-only-when-asked-for-and-flags-override-it-option-by-option.md)).
 - `theme`: Ghostty theme files and the built-in collection
   ([ADR 7](adr/0007-themes-are-ghosttys-pinned-collection-and-the-first-variant-keeps-the-output-name.md)).
-- `terminal`: the only module that touches libghostty-vt. It creates the terminal, answers its
-  queries, encodes keys and reads it into a `Grid`.
+- `terminal`: the only module that touches libghostty-vt. It creates terminals, answers queries,
+  encodes keys and reads a terminal into a `Grid`.
 - `size`: guesses the size line-oriented output needs when `--size` is not given.
 - `pty`, `session` and `scenario`: run a command in a pseudo-terminal and drive it through a
   scenario's steps to the screens it captures
@@ -43,34 +54,36 @@ All in the `ghostshot` crate:
 - `grid`: the plain-data screen.
 - `font`: the built-in and given font files, cell metrics, shaping and glyph rasterization.
 - `sprite`: box drawing, blocks, braille and powerline separators drawn to fill their cells.
-- `render`: lays out freeze's window and draws the screen, its images, the window and its shadow.
-  One walk over the grid draws both formats through a `Surface`: tiny-skia's pixels for PNG, and
-  `svg` for SVG.
+- `render`: lays out freeze's window once for both formats. The PNG and the SVG draw the window,
+  shadow and background each on their own, and the screen through one shared walk over the grid
+  ([ADR 10](adr/0010-images-are-drawn-with-tiny-skia-and-swash-and-svg-draws-glyph-outlines.md)).
+- `fuzz`: entry points for the fuzz targets in `fuzz/`, compiled only for fuzzing and tests.
 
 ## Determinism
 
-The same input, options and ghostshot version give the same bytes:
+The same ghostshot binary, given the same input, options, and font, theme and config files, writes
+the same image bytes:
 
 - **No system fonts.** Text is drawn only with the built-in fonts or files given on the command
   line. A character no font has fails the run unless `--allow-missing-glyphs` draws it blank.
-- **Rasterization is a pure function of the grid and the options.** Glyphs are rasterized without
+- **Drawing is a pure function of the grid and the options.** Glyphs are rasterized without
   hinting, coverage is blended in 8-bit integers, images are drawn in a fixed order (layer, z, then
   image), the glyph cache never changes output, and the shadow is a box-blur approximation of the
   Gaussian in integers, cut off so pixels beyond its reach are exactly transparent.
 - **Encoding has no varying parts.** PNG is written with fixed settings and no time chunk; SVG
   numbers its definitions in the order they are first used.
-- **Per target.** Byte-identical output is promised per target and version. The golden tests run on
-  x86_64 Linux; tiny-skia's float paths (path anti-aliasing, image scaling) may differ by a level on
-  another architecture.
-- **A running command.** ghostshot fixes what it controls: the size in cells and pixels, `TERM`
-  (`xterm-256color` unless `--env` sets it), `COLORTERM=truecolor`, the answers to the program's
-  queries, and settling on what the screen shows rather than on time alone. The program's own clock,
-  time zone and data are the caller's to pin.
+- **Per target.** The golden tests compare bytes on x86_64 Linux; on the other platforms the tests
+  check that repeated runs write the same bytes. tiny-skia's float paths (path anti-aliasing,
+  image scaling) may differ by a level between architectures.
+- **An SVG is drawn by its viewer.** It needs no installed fonts, but each viewer rasterizes its
+  paths, images and blur in its own way.
+- **A running command** sees a fixed size in cells and pixels, `TERM=xterm-256color` and
+  `COLORTERM=truecolor` unless `--env` sets them, and ghostshot's answers to its queries. It
+  inherits the rest of ghostshot's environment, and its own clock, time zone and data are the
+  caller's to pin. A shot waits until the screen has held still for 500 ms, so an update the
+  program makes later than that comes after the shot.
 
 ## Out of scope
 
-Besides code files, syntax highlighting and freeze's interactive TUI
-([ADR 3](adr/0003-ghostshot-renders-terminals-only.md)) and a library API
-([ADR 2](adr/0002-libghostty-vt-comes-from-a-pinned-git-revision-and-ghostshot-ships-only-as-a-cli.md)):
-ligatures, system font discovery, WebP, animated output such as a GIF of a session, and a GPU
-renderer.
+Besides what ADR 3 and ADR 2 rule out (code files, syntax highlighting, freeze's interactive TUI,
+WebP, and a library API): animated output, such as a GIF of a session, and a GPU renderer.
