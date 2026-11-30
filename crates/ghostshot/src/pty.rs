@@ -4,7 +4,7 @@
 use std::ffi::OsString;
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
 use std::time::Instant;
 
 use color_eyre::eyre::{self, WrapErr as _};
@@ -15,6 +15,9 @@ use crate::cli::Size;
 /// How many chunks of output may wait to be read, so a flood of output waits for the terminal
 /// instead of filling memory.
 const QUEUED_CHUNKS: usize = 16;
+
+/// How many writes of input and replies may wait for the command to read them.
+const QUEUED_WRITES: usize = 256;
 
 /// How to start the command.
 pub struct Command<'a> {
@@ -40,7 +43,7 @@ pub struct Pty {
     /// The terminal's side, closed on Windows once the command exits.
     master: Option<Box<dyn MasterPty + Send>>,
     output: Receiver<std::io::Result<Vec<u8>>>,
-    input: Sender<Vec<u8>>,
+    input: SyncSender<Vec<u8>>,
 }
 
 impl Pty {
@@ -118,7 +121,7 @@ impl Pty {
             .master
             .take_writer()
             .map_err(|err| eyre::eyre!("failed to write the pseudo-terminal: {err}"))?;
-        let (input, input_receiver) = mpsc::channel::<Vec<u8>>();
+        let (input, input_receiver) = mpsc::sync_channel::<Vec<u8>>(QUEUED_WRITES);
         std::thread::spawn(move || {
             for bytes in input_receiver {
                 if writer
@@ -162,10 +165,17 @@ impl Pty {
         }
     }
 
-    /// Sends `bytes` to the command as its input.
-    pub fn write(&self, bytes: Vec<u8>) {
-        // The writer stops only once the command is gone, when input no longer matters.
-        self.input.send(bytes).ok();
+    /// Sends `bytes` to the command as its input, without waiting for it to read them.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the command has stopped reading its input.
+    pub fn write(&self, bytes: Vec<u8>) -> eyre::Result<()> {
+        match self.input.try_send(bytes) {
+            Err(TrySendError::Full(_)) => eyre::bail!("the command stopped reading its input"),
+            // The writer stops only once the command is gone, when input no longer matters.
+            Ok(()) | Err(TrySendError::Disconnected(_)) => Ok(()),
+        }
     }
 
     /// How the command exited, once it has.

@@ -271,20 +271,27 @@ fn execute(
 
     let colors: Vec<Colors> = variants.iter().map(|variant| variant.colors).collect();
     let mut session = Session::start(&command, size, &first.setup(), cli.timeout, None)?;
-    let mut pngs = Vec::new();
+    let mut shots = Vec::new();
     for (step, outputs) in plan {
-        if !matches!(step, Step::Shot(_)) {
+        if matches!(step, Step::Shot(_)) {
+            shots.push((outputs, session.shot(&colors)?));
+        } else {
             session.run(step)?;
-            continue;
         }
-        let grids = session.shot(&colors)?;
+    }
+    // Input after the last shot, such as a key that quits, is meant to be acted on; otherwise
+    // the command is stopped right away.
+    if matches!(steps.last(), Some(Step::Shot(_))) {
+        drop(session);
+    } else {
+        session.wind_down()?;
+    }
+    // Images are drawn once the command is done, so drawing never keeps it waiting.
+    let mut pngs = Vec::new();
+    for (outputs, grids) in shots {
         for ((output, grid), variant) in outputs.into_iter().zip(grids).zip(variants) {
             pngs.push((output, render_png(&grid, variant, cli)?));
         }
-    }
-    // Input after the last shot, such as a key that quits, is meant to be acted on.
-    if !matches!(steps.last(), Some(Step::Shot(_))) {
-        session.wind_down()?;
     }
     Ok(pngs)
 }

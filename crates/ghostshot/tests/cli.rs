@@ -516,7 +516,14 @@ fn captures_a_commands_screen() -> eyre::Result<()> {
 #[cfg(unix)]
 #[googletest::test]
 fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
-    let cases: [(&str, &[&str], &str); 4] = [
+    // Asks for the cursor position in a loop without ever reading the answers.
+    let deaf = "sh -c 'stty raw -echo; while :; do printf \"\\033[6n\"; done'";
+    let cases: [(&str, &[&str], &str); 5] = [
+        (
+            "deaf",
+            &["-x", deaf, "--size", "20x2", "--timeout", "5s"],
+            "the command",
+        ),
         (
             "failed",
             &["-x", "sh -c 'echo fatal; exit 9'"],
@@ -561,7 +568,9 @@ fn lets_the_program_act_on_input_after_the_last_shot() -> eyre::Result<()> {
     let scenario = dir.join("scenario.txt");
     std::fs::write(&scenario, "wait \"running\"\nshot running\nkey q\n")?;
     let command = format!(
-        "bash -c 'printf running; read -rsn1 key; [ \"$key\" = q ] && touch {}'",
+        // Once it quits, the program closes the terminal and cleans up before it exits.
+        "bash -c 'printf running; read -rsn1 key; exec <&- >&- 2>&-; sleep 0.6; \
+         [ \"$key\" = q ] && touch {}'",
         marker.display()
     );
     let scenario = scenario.to_str().ok_or_eyre("path")?;
@@ -574,6 +583,24 @@ fn lets_the_program_act_on_input_after_the_last_shot() -> eyre::Result<()> {
         String::from_utf8_lossy(&output.stderr)
     );
     expect_that!(marker.exists(), eq(true));
+    Ok(())
+}
+
+/// A frame drawn within a synchronized update shows, and starts to settle, only when the update
+/// ends, so the frame drawn soon after it is the one captured.
+#[cfg(unix)]
+#[googletest::test]
+fn settles_on_frames_a_viewer_sees() -> eyre::Result<()> {
+    let script = Path::new(env!("CARGO_TARGET_TMPDIR")).join("held.sh");
+    std::fs::write(
+        &script,
+        "printf '\\033[?2026hready'; sleep 0.7; printf '\\033[?2026l'; sleep 0.1\n\
+         printf '\\rfinal'; sleep 5\n",
+    )?;
+    let command = format!("bash {}", script.display());
+    let image = render("held", &["-x", &command, "--size", "10x1"])?;
+    let (_, expected) = ghostshot("held-file", &["-", "--size", "10x1"], b"final")?;
+    expect_that!(expected, some(eq(&image)));
     Ok(())
 }
 

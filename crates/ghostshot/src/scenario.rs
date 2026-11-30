@@ -136,22 +136,14 @@ fn key(spec: &str) -> eyre::Result<KeyPress> {
     Ok(press)
 }
 
-/// A duration such as `200ms`, `2s` or `1.5s`.
+/// A duration such as `200ms`, `2s` or `1m30s`.
 ///
 /// # Errors
 ///
 /// Returns an error for anything else.
 pub fn duration(text: &str) -> eyre::Result<Duration> {
-    let error = || eyre::eyre!("expected a duration such as 200ms or 2s, not {text}");
-    let (number, unit) = if let Some(number) = text.strip_suffix("ms") {
-        (number, 1e-3)
-    } else if let Some(number) = text.strip_suffix('s') {
-        (number, 1.0)
-    } else {
-        return Err(error());
-    };
-    let seconds = number.parse::<f64>().map_err(|_| error())? * unit;
-    Duration::try_from_secs_f64(seconds).map_err(|_| error())
+    humantime::parse_duration(text)
+        .map_err(|err| eyre::eyre!("expected a duration such as 200ms or 2s, not {text}: {err}"))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,7 +226,7 @@ mod tests {
              \n\
              settle\n\
              send \"\\e[<0;32;12M\\x07\"\n\
-             sleep 1.5s\n\
+             sleep 1s500ms\n\
              shot health-check\n",
         )?;
         let press = |name: &str, ctrl| KeyPress {

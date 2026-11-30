@@ -339,7 +339,7 @@ fn rows(snapshot: &Snapshot<'_, '_>, colors: &RenderColors) -> eyre::Result<Vec<
     Ok(rows)
 }
 
-/// The decoder libghostty-vt hands kitty images sent as PNG to.
+/// The bindings' decoder for kitty images sent as PNG, which libghostty-vt leaves to its embedder.
 static PNG_DECODER: sys::RustPngDecoder = sys::RustPngDecoder::new();
 
 /// Installs the PNG decoder; call it once, before creating a terminal.
