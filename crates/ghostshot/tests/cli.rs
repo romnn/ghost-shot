@@ -504,12 +504,76 @@ fn stops_at_the_timeout() -> eyre::Result<()> {
 fn captures_a_commands_screen() -> eyre::Result<()> {
     let command = format!("{:?} --version", env!("CARGO_BIN_EXE_ghostshot"));
     let (output, image) = ghostshot("version", &["-x", &command, "--size", "30x3"], b"")?;
+    let image = image.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
+    let version = format!("ghostshot {}", env!("CARGO_PKG_VERSION"));
+    let (_, expected) = ghostshot("version-file", &["-", "--size", "30x3"], version.as_bytes())?;
+    expect_that!(expected, some(eq(&image)));
+    Ok(())
+}
+
+/// A command that fails, floods its output, or ends inside a synchronized update writes no
+/// image, and neither does one given a directory that is none.
+#[cfg(unix)]
+#[googletest::test]
+fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
+    let cases: [(&str, &[&str], &str); 4] = [
+        (
+            "failed",
+            &["-x", "sh -c 'echo fatal; exit 9'"],
+            "the command failed",
+        ),
+        ("flood", &["-x", "yes", "--timeout", "1s"], "the command"),
+        (
+            "held",
+            &["-x", r"printf '\033[?2026hpartial'", "--size", "20x2"],
+            "synchronized update",
+        ),
+        (
+            "cwd",
+            &["-x", "pwd", "--cwd", "no-such-directory"],
+            "is not a directory",
+        ),
+    ];
+    for (name, args, message) in cases {
+        let started = std::time::Instant::now();
+        let (output, image) = ghostshot(name, args, b"")?;
+        expect_that!(image, none(), "{name}");
+        expect_that!(
+            String::from_utf8(output.stderr)?,
+            contains_substring(message),
+            "{name}"
+        );
+        expect_that!(started.elapsed().as_secs(), lt(10), "{name}");
+    }
+    Ok(())
+}
+
+/// Input after the last shot, such as a key that quits, reaches the program before it is stopped.
+#[cfg(unix)]
+#[googletest::test]
+fn lets_the_program_act_on_input_after_the_last_shot() -> eyre::Result<()> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("quit");
+    std::fs::create_dir_all(&dir)?;
+    let marker = dir.join("quit");
+    if marker.exists() {
+        std::fs::remove_file(&marker)?;
+    }
+    let scenario = dir.join("scenario.txt");
+    std::fs::write(&scenario, "wait \"running\"\nshot running\nkey q\n")?;
+    let command = format!(
+        "bash -c 'printf running; read -rsn1 key; [ \"$key\" = q ] && touch {}'",
+        marker.display()
+    );
+    let scenario = scenario.to_str().ok_or_eyre("path")?;
+    let args = ["-x", &command, "--size", "20x2", "--scenario", scenario];
+    let (output, _) = ghostshot("quit", &args, b"")?;
     expect_that!(
-        image,
-        some(anything()),
+        output.status.success(),
+        eq(true),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
+    expect_that!(marker.exists(), eq(true));
     Ok(())
 }
 

@@ -8,9 +8,13 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::Instant;
 
 use color_eyre::eyre::{self, WrapErr as _};
-use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
 
 use crate::cli::Size;
+
+/// How many chunks of output may wait to be read, so a flood of output waits for the terminal
+/// instead of filling memory.
+const QUEUED_CHUNKS: usize = 16;
 
 /// How to start the command.
 pub struct Command<'a> {
@@ -35,9 +39,8 @@ pub struct Pty {
     child: Box<dyn Child + Send + Sync>,
     /// The terminal's side, closed on Windows once the command exits.
     master: Option<Box<dyn MasterPty + Send>>,
-    output: Receiver<Vec<u8>>,
+    output: Receiver<std::io::Result<Vec<u8>>>,
     input: Sender<Vec<u8>>,
-    ended: bool,
 }
 
 impl Pty {
@@ -50,18 +53,32 @@ impl Pty {
     ) -> eyre::Result<Self> {
         let Size { cols, rows } = size;
         // The pixel size is the whole screen's, which programs divide by the cells to size images.
-        let pixels = |cells: u16, cell: u32| u16::try_from(u32::from(cells) * cell).unwrap_or(0);
-        let pair = native_pty_system()
-            .openpty(PtySize {
-                rows,
-                cols,
-                pixel_width: pixels(cols, cell_width),
-                pixel_height: pixels(rows, cell_height),
+        let pixels = |cells: u16, cell: u32| {
+            u16::try_from(u32::from(cells) * cell).map_err(|_| {
+                eyre::eyre!(
+                    "a terminal of {cols}x{rows} cells of {cell_width}x{cell_height} pixels is \
+                     more pixels than a terminal reports"
+                )
             })
-            .map_err(|err| eyre::eyre!("failed to open a pseudo-terminal: {err}"))?;
+        };
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: pixels(cols, cell_width)?,
+            pixel_height: pixels(rows, cell_height)?,
+        };
         let [program, args @ ..] = command.argv else {
             eyre::bail!("--execute needs a command");
         };
+        let cwd = match command.cwd {
+            // A directory that is not one would silently run the command in the home directory.
+            Some(cwd) if !cwd.is_dir() => eyre::bail!("--cwd {} is not a directory", cwd.display()),
+            Some(cwd) => cwd.clone(),
+            None => std::env::current_dir()?,
+        };
+        let pair = native_pty_system()
+            .openpty(size)
+            .map_err(|err| eyre::eyre!("failed to open a pseudo-terminal: {err}"))?;
         let mut builder = CommandBuilder::new(program);
         builder.args(args);
         builder.env("TERM", "xterm-256color");
@@ -69,10 +86,6 @@ impl Pty {
         for (key, value) in command.env {
             builder.env(key, value);
         }
-        let cwd = match command.cwd {
-            Some(cwd) => cwd.clone(),
-            None => std::env::current_dir()?,
-        };
         builder.cwd(cwd);
         let child = pair
             .slave
@@ -85,13 +98,17 @@ impl Pty {
             .master
             .try_clone_reader()
             .map_err(|err| eyre::eyre!("failed to read the pseudo-terminal: {err}"))?;
-        let (output_sender, output) = mpsc::channel();
+        let (output_sender, output) = mpsc::sync_channel(QUEUED_CHUNKS);
         std::thread::spawn(move || {
             let mut buffer = vec![0; 64 * 1024];
-            // A read error is how Linux reports that the command side closed.
-            while let Ok(read @ 1..) = reader.read(&mut buffer) {
-                let chunk = buffer.get(..read).unwrap_or_default().to_vec();
-                if output_sender.send(chunk).is_err() {
+            loop {
+                let chunk = match reader.read(&mut buffer) {
+                    Ok(0) => break,
+                    Ok(read) => Ok(buffer.get(..read).unwrap_or_default().to_vec()),
+                    Err(err) => Err(err),
+                };
+                let failed = chunk.is_err();
+                if output_sender.send(chunk).is_err() || failed {
                     break;
                 }
             }
@@ -119,31 +136,29 @@ impl Pty {
             master: Some(pair.master),
             output,
             input,
-            ended: false,
         })
     }
 
     /// The command's next output, waiting until `deadline` at most.
-    pub fn read(&mut self, deadline: Instant) -> Output {
-        if self.ended {
-            return Output::End;
-        }
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when reading the terminal fails.
+    pub fn read(&mut self, deadline: Instant) -> eyre::Result<Output> {
         let timeout = deadline.saturating_duration_since(Instant::now());
         match self.output.recv_timeout(timeout) {
-            Ok(bytes) => Output::Bytes(bytes),
+            Ok(Ok(bytes)) => Ok(Output::Bytes(bytes)),
+            Ok(Err(err)) => Err(err).wrap_err("failed to read the command's output"),
             Err(RecvTimeoutError::Timeout) => {
                 // Windows' pseudo-console keeps its output open after the command exits, until
                 // it is closed, which hands over what is left and ends it. Elsewhere closing the
                 // terminal's side would drop the unread output, which ends by itself.
-                if cfg!(windows) && matches!(self.child.try_wait(), Ok(Some(_))) {
-                    self.master = None;
+                if cfg!(windows) && self.exit_status()?.is_some() {
+                    self.close();
                 }
-                Output::Nothing
+                Ok(Output::Nothing)
             }
-            Err(RecvTimeoutError::Disconnected) => {
-                self.ended = true;
-                Output::End
-            }
+            Err(RecvTimeoutError::Disconnected) => Ok(Output::End),
         }
     }
 
@@ -153,18 +168,28 @@ impl Pty {
         self.input.send(bytes).ok();
     }
 
-    /// Stops the command if it still runs.
-    pub fn kill(&mut self) -> eyre::Result<()> {
-        if self.child.try_wait()?.is_none() {
-            self.child.kill().wrap_err("failed to stop the command")?;
+    /// How the command exited, once it has.
+    pub fn exit_status(&mut self) -> eyre::Result<Option<ExitStatus>> {
+        self.child
+            .try_wait()
+            .wrap_err("failed to check on the command")
+    }
+
+    /// Closes the terminal's side on a thread of its own, since closing Windows' pseudo-console
+    /// can wait on the processes still attached to it.
+    fn close(&mut self) {
+        if let Some(master) = self.master.take() {
+            std::thread::spawn(move || drop(master));
         }
-        Ok(())
     }
 }
 
 impl Drop for Pty {
     fn drop(&mut self) {
-        // A screenshot never waits for the command after its last shot.
-        self.kill().ok();
+        // A screenshot never waits for the command after it is done with it.
+        if matches!(self.child.try_wait(), Ok(None)) {
+            self.child.kill().ok();
+        }
+        self.close();
     }
 }

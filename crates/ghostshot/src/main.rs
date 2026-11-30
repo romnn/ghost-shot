@@ -15,7 +15,6 @@ mod sprite;
 mod terminal;
 mod theme;
 
-use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -119,15 +118,11 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
         }
     }
 
-    let images = match (&cli.execute, &cli.input) {
+    let pngs = match (&cli.execute, &cli.input) {
         (Some(command), _) => execute(cli, command, themes, &variants)?,
-        (None, Some(input)) => replay_all(&read(input)?, cli.size, &variants)?,
+        (None, Some(input)) => replay_all(&read(input)?, cli, &variants)?,
         (None, None) => eyre::bail!("give an input file or a command to --execute"),
     };
-    let mut pngs = Vec::with_capacity(images.len());
-    for (path, grid, variant) in images {
-        pngs.push((path, render_png(&grid, variant, cli)?));
-    }
     for (path, png) in pngs {
         std::fs::write(&path, png)
             .wrap_err_with(|| format!("failed to write {}", path.display()))?;
@@ -176,17 +171,17 @@ fn variant(cli: &Cli, config: &Config, shot: &Shot<'_>) -> eyre::Result<Variant>
     })
 }
 
-/// Replays recorded output once per variant.
-fn replay_all<'v>(
+/// Replays recorded output once per variant, and renders each.
+fn replay_all(
     output: &[u8],
-    size: Option<Size>,
-    variants: &'v [Variant],
-) -> eyre::Result<Vec<(PathBuf, Grid, &'v Variant)>> {
+    cli: &Cli,
+    variants: &[Variant],
+) -> eyre::Result<Vec<(PathBuf, Vec<u8>)>> {
     variants
         .iter()
         .map(|variant| {
-            let grid = replay(output, size, &variant.setup())?;
-            Ok((variant.output.clone(), grid, variant))
+            let grid = replay(output, cli.size, &variant.setup())?;
+            Ok((variant.output.clone(), render_png(&grid, variant, cli)?))
         })
         .collect()
 }
@@ -194,12 +189,12 @@ fn replay_all<'v>(
 /// Runs `command` in a terminal and captures it: without `--size`, everything it writes until it
 /// ends, as recorded output; with it, the screens of its scenario's shots, or the screen it settles
 /// on.
-fn execute<'v>(
+fn execute(
     cli: &Cli,
     command: &str,
     themes: &[ThemeChoice],
-    variants: &'v [Variant],
-) -> eyre::Result<Vec<(PathBuf, Grid, &'v Variant)>> {
+    variants: &[Variant],
+) -> eyre::Result<Vec<(PathBuf, Vec<u8>)>> {
     let argv = shell_words::split(command)
         .map_err(|err| eyre::eyre!("--execute {command:?} does not split into words: {err}"))?;
     let command = pty::Command {
@@ -216,9 +211,9 @@ fn execute<'v>(
             cols: cli::MAX_CELLS,
             rows: 24,
         };
-        let session = Session::start(&command, size, &first.setup(), cli.timeout, true)?;
-        let max = usize::try_from(MAX_INPUT_BYTES)?;
-        return replay_all(&session.finish(max)?, None, variants);
+        let limit = usize::try_from(MAX_INPUT_BYTES)?;
+        let session = Session::start(&command, size, &first.setup(), cli.timeout, Some(limit))?;
+        return replay_all(&session.finish()?, cli, variants);
     };
 
     // The command sees one terminal, so every variant draws its cells at the same size.
@@ -240,14 +235,15 @@ fn execute<'v>(
         }
         None => vec![Step::Shot(String::new())],
     };
-    // Every file a shot writes is known before the command starts.
-    let mut paths: HashMap<&str, Vec<PathBuf>> = HashMap::new();
+    // Every file a shot writes is known before the command starts, one per variant.
+    let mut plan = Vec::with_capacity(steps.len());
     let mut taken = Vec::new();
     for step in &steps {
         let Step::Shot(name) = step else {
+            plan.push((step, Vec::new()));
             continue;
         };
-        let outputs = if name.is_empty() {
+        let outputs: Vec<PathBuf> = if name.is_empty() {
             variants
                 .iter()
                 .map(|variant| variant.output.clone())
@@ -260,7 +256,7 @@ fn execute<'v>(
             cli::shots(themes, &base)?
                 .into_iter()
                 .map(|shot| shot.output)
-                .collect::<Vec<_>>()
+                .collect()
         };
         for output in &outputs {
             // Names that differ only in case collide on a case-insensitive file system.
@@ -270,21 +266,27 @@ fn execute<'v>(
             }
             taken.push(key);
         }
-        paths.insert(name, outputs);
+        plan.push((step, outputs));
     }
 
     let colors: Vec<Colors> = variants.iter().map(|variant| variant.colors).collect();
-    let mut session = Session::start(&command, size, &first.setup(), cli.timeout, false)?;
-    let mut images = Vec::new();
-    for step in &steps {
-        session.run(step, &colors, |name, grids| {
-            let outputs = paths.get(name).cloned().unwrap_or_default();
-            for ((output, grid), variant) in outputs.into_iter().zip(grids).zip(variants) {
-                images.push((output, grid, variant));
-            }
-        })?;
+    let mut session = Session::start(&command, size, &first.setup(), cli.timeout, None)?;
+    let mut pngs = Vec::new();
+    for (step, outputs) in plan {
+        if !matches!(step, Step::Shot(_)) {
+            session.run(step)?;
+            continue;
+        }
+        let grids = session.shot(&colors)?;
+        for ((output, grid), variant) in outputs.into_iter().zip(grids).zip(variants) {
+            pngs.push((output, render_png(&grid, variant, cli)?));
+        }
     }
-    Ok(images)
+    // Input after the last shot, such as a key that quits, is meant to be acted on.
+    if !matches!(steps.last(), Some(Step::Shot(_))) {
+        session.wind_down()?;
+    }
+    Ok(pngs)
 }
 
 /// Draws `grid` with `variant`'s options and fonts into a PNG.
@@ -347,7 +349,7 @@ fn replay(output: &[u8], size: Option<Size>, setup: &Setup) -> eyre::Result<Grid
     if pixels > MAX_PIXELS {
         eyre::bail!("a screen of {cols}x{rows} cells is more pixels than ghostshot draws");
     }
-    let mut terminal = Terminal::new(size, setup)?;
+    let mut terminal = Terminal::recorded(size, setup)?;
     terminal.write(output);
     if terminal.resized()? {
         eyre::bail!("the output changes the terminal's size, which a screenshot cannot follow");

@@ -25,13 +25,11 @@ use crate::terminal::{self, KeyPress};
 pub enum Step {
     /// Waits until a row of the screen shows the text.
     Wait(String),
-    /// Sends text as typed.
-    Type(Vec<u8>),
     /// Presses keys one after the other.
     Key(Vec<KeyPress>),
     /// Waits until the screen holds still.
     Settle,
-    /// Sends raw bytes.
+    /// Sends text as typed, or raw bytes.
     Send(Vec<u8>),
     /// Waits, still answering the program's queries.
     Sleep(Duration),
@@ -71,7 +69,13 @@ fn parse_line(line: &str) -> eyre::Result<Option<Step>> {
     };
     let step = match command.as_str() {
         "wait" => Step::Wait(String::from_utf8(string()?).wrap_err("wait takes text, not bytes")?),
-        "type" => Step::Type(string()?),
+        "type" => {
+            let text = string()?;
+            if std::str::from_utf8(&text).is_err() {
+                eyre::bail!("type takes text; send takes bytes");
+            }
+            Step::Send(text)
+        }
         "send" => Step::Send(string()?),
         "key" => {
             if arguments.is_empty() {
@@ -243,7 +247,7 @@ mod tests {
             steps,
             elements_are![
                 eq(&Step::Wait("Services".to_owned())),
-                eq(&Step::Type(b"a\"b".to_vec())),
+                eq(&Step::Send(b"a\"b".to_vec())),
                 eq(&Step::Key(vec![
                     press("down", false),
                     press("c", true),

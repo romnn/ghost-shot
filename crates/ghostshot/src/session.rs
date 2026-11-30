@@ -14,8 +14,12 @@ use crate::terminal::{Colors, Setup, Terminal};
 /// How long the screen must hold still to count as settled.
 const SETTLE: Duration = Duration::from_millis(500);
 
-/// How often the screen is looked at while waiting on it.
+/// How often the screen is looked at while nothing arrives.
 const POLL: Duration = Duration::from_millis(50);
+
+/// How long a command may take to act on input sent after the last shot, such as a key that
+/// quits it, before it is stopped.
+const GRACE: Duration = Duration::from_secs(1);
 
 /// A running command and the terminal it writes to.
 pub struct Session {
@@ -24,23 +28,23 @@ pub struct Session {
     /// When the whole capture must be done.
     deadline: Instant,
     timeout: Duration,
-    /// Everything the command wrote, kept only when asked for.
-    transcript: Option<Vec<u8>>,
+    /// Everything the command wrote, kept only when asked for, up to its limit.
+    transcript: Option<(Vec<u8>, usize)>,
     /// The command's output ended, so the screen changes no more.
     ended: bool,
 }
 
 impl Session {
     /// Starts `command` in a terminal of `size` with `setup`'s cells and colors, to be done with
-    /// within `timeout`; with `transcript`, everything it writes is kept for [`Session::finish`].
+    /// within `timeout`; with `transcript`, everything it writes is kept for [`Session::finish`],
+    /// up to that many bytes.
     pub fn start(
         command: &pty::Command<'_>,
         size: Size,
         setup: &Setup,
         timeout: Duration,
-        transcript: bool,
+        transcript: Option<usize>,
     ) -> eyre::Result<Self> {
-        let mut terminal = Terminal::new(size, setup)?;
         let term = command
             .env
             .iter()
@@ -48,14 +52,14 @@ impl Session {
             .find(|(key, _)| key == "TERM")
             .and_then(|(_, value)| value.to_str())
             .unwrap_or("xterm-256color");
-        terminal.answer_queries(term)?;
+        let terminal = Terminal::running(size, setup, term)?;
         let pty = Pty::spawn(command, size, setup.cell_width, setup.cell_height)?;
         Ok(Self {
             pty,
             terminal,
             deadline: Instant::now() + timeout,
             timeout,
-            transcript: transcript.then(Vec::new),
+            transcript: transcript.map(|limit| (Vec::new(), limit)),
             ended: false,
         })
     }
@@ -64,38 +68,26 @@ impl Session {
     ///
     /// # Errors
     ///
-    /// Returns an error when the output does not end before the timeout, or is longer than
-    /// `max_bytes`.
-    pub fn finish(mut self, max_bytes: usize) -> eyre::Result<Vec<u8>> {
+    /// Returns an error when the command does not end before the timeout, fails, or writes more
+    /// than the transcript's limit.
+    pub fn finish(mut self) -> eyre::Result<Vec<u8>> {
         while !self.ended {
-            self.check_deadline("end; give --size to capture a program that keeps running")?;
-            self.pump(Instant::now() + POLL)?;
-            if self
-                .transcript
-                .as_ref()
-                .is_some_and(|bytes| bytes.len() > max_bytes)
-            {
-                eyre::bail!("the command wrote more than {max_bytes} bytes");
-            }
+            self.next("end; give --size to capture a program that keeps running")?;
         }
-        Ok(self.transcript.unwrap_or_default())
+        self.check_exit()?;
+        Ok(self.transcript.map(|(bytes, _)| bytes).unwrap_or_default())
     }
 
-    /// Runs one step, calling `shot` with the screen in every color of `variants` for a shot.
+    /// Runs a step other than a shot.
     ///
     /// # Errors
     ///
-    /// Returns an error when the step does not finish before the timeout, or the command exits
+    /// Returns an error when the step does not finish before the timeout, or the command ends
     /// before showing what a step waits for.
-    pub fn run(
-        &mut self,
-        step: &Step,
-        variants: &[Colors],
-        mut shot: impl FnMut(&str, Vec<Grid>),
-    ) -> eyre::Result<()> {
+    pub fn run(&mut self, step: &Step) -> eyre::Result<()> {
         match step {
             Step::Wait(text) => self.wait(text),
-            Step::Type(bytes) | Step::Send(bytes) => {
+            Step::Send(bytes) => {
                 self.pty.write(bytes.clone());
                 Ok(())
             }
@@ -104,28 +96,37 @@ impl Session {
                     // Each key is encoded for the modes the ones before it may have changed.
                     let bytes = self.terminal.encode_key(key)?;
                     self.pty.write(bytes);
-                    self.pump(Instant::now())?;
+                    self.drain()?;
                 }
                 Ok(())
             }
-            Step::Settle => self.settle(),
+            // A shot settles first, and captures through `Session::shot`.
+            Step::Settle | Step::Shot(_) => self.settle(),
             Step::Sleep(duration) => {
                 let until = Instant::now() + *duration;
-                while Instant::now() < until {
-                    self.pump(until.min(Instant::now() + POLL))?;
+                if until > self.deadline {
+                    eyre::bail!(
+                        "sleeping {}s would pass the {}s timeout",
+                        duration.as_secs_f32(),
+                        self.timeout.as_secs_f32()
+                    );
                 }
-                Ok(())
-            }
-            Step::Shot(name) => {
-                self.settle()?;
-                shot(name, self.grids(variants)?);
+                while Instant::now() < until {
+                    self.read(until)?;
+                }
                 Ok(())
             }
         }
     }
 
-    /// The screen in each of `variants`' colors, the first being the terminal's own.
-    fn grids(&mut self, variants: &[Colors]) -> eyre::Result<Vec<Grid>> {
+    /// Settles, then captures the screen in each of `variants`' colors, the first being the
+    /// terminal's own.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the screen does not settle before the timeout.
+    pub fn shot(&mut self, variants: &[Colors]) -> eyre::Result<Vec<Grid>> {
+        self.settle()?;
         let mut grids = Vec::with_capacity(variants.len());
         for colors in variants {
             self.terminal.set_colors(colors)?;
@@ -137,17 +138,27 @@ impl Session {
         Ok(grids)
     }
 
-    /// Waits until a row of the screen shows `text`.
+    /// Gives the command [`GRACE`] to act on the input sent after the last shot, such as a key
+    /// that quits it, before it is stopped.
+    pub fn wind_down(mut self) -> eyre::Result<()> {
+        let until = (Instant::now() + GRACE).min(self.deadline);
+        while !self.ended && Instant::now() < until {
+            self.read(until)?;
+        }
+        Ok(())
+    }
+
+    /// Waits until a row of a complete frame shows `text`.
     fn wait(&mut self, text: &str) -> eyre::Result<()> {
         loop {
-            if shows(&self.terminal.grid()?, text) {
+            if !self.terminal.held()? && shows(&self.terminal.grid()?, text) {
                 return Ok(());
             }
             if self.ended {
+                self.check_exit()?;
                 eyre::bail!("the command's output ended before the screen showed {text:?}");
             }
-            self.check_deadline(&format!("show {text:?}"))?;
-            self.pump(Instant::now() + POLL)?;
+            self.next(&format!("show {text:?}"))?;
         }
     }
 
@@ -158,13 +169,16 @@ impl Session {
         let mut changed = Instant::now();
         loop {
             if self.ended {
+                self.check_exit()?;
+                if self.terminal.held()? {
+                    eyre::bail!("the command ended within a synchronized update it never drew");
+                }
                 return Ok(());
             }
             if changed.elapsed() >= SETTLE && !blank(&screen) && !self.terminal.held()? {
                 return Ok(());
             }
-            self.check_deadline("settle")?;
-            self.pump(Instant::now() + POLL)?;
+            self.next("settle")?;
             let now = self.terminal.grid()?;
             if now != screen {
                 screen = now;
@@ -173,42 +187,72 @@ impl Session {
         }
     }
 
-    /// Feeds the command's output to the terminal and sends back the terminal's replies, until
-    /// `until` or the output ends.
-    fn pump(&mut self, until: Instant) -> eyre::Result<()> {
-        loop {
-            match self.pty.read(until.min(self.deadline)) {
-                Output::Bytes(bytes) => {
-                    self.terminal.write(&bytes);
-                    if let Some(transcript) = &mut self.transcript {
-                        transcript.extend_from_slice(&bytes);
-                    }
-                    let replies = self.terminal.take_replies();
-                    if !replies.is_empty() {
-                        self.pty.write(replies);
-                    }
-                    if self.terminal.resized()? {
-                        eyre::bail!(
-                            "the command changed the terminal's size, which a screenshot cannot \
-                             follow"
-                        );
-                    }
-                }
-                Output::End => {
-                    self.ended = true;
-                    return Ok(());
-                }
-                Output::Nothing => return Ok(()),
-            }
-        }
-    }
-
-    fn check_deadline(&self, what: &str) -> eyre::Result<()> {
+    /// Reads the next chunk of output, or waits [`POLL`] for one, failing past the deadline.
+    fn next(&mut self, what: &str) -> eyre::Result<()> {
         if Instant::now() >= self.deadline {
             eyre::bail!(
                 "the command did not {what} within the {}s timeout",
                 self.timeout.as_secs_f32()
             );
+        }
+        self.read((Instant::now() + POLL).min(self.deadline))?;
+        Ok(())
+    }
+
+    /// Reads whatever output is waiting, without waiting for more.
+    fn drain(&mut self) -> eyre::Result<()> {
+        while !self.ended && Instant::now() < self.deadline {
+            if !self.read(Instant::now())? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// Feeds the next chunk of output to the terminal, waiting until `until` for it, and sends
+    /// back the terminal's replies; returns whether a chunk came.
+    fn read(&mut self, until: Instant) -> eyre::Result<bool> {
+        let bytes = match self.pty.read(until)? {
+            Output::Bytes(bytes) => bytes,
+            Output::End => {
+                self.ended = true;
+                return Ok(false);
+            }
+            Output::Nothing => return Ok(false),
+        };
+        self.terminal.write(&bytes);
+        if let Some((transcript, limit)) = &mut self.transcript {
+            transcript.extend_from_slice(&bytes);
+            if transcript.len() > *limit {
+                eyre::bail!("the command wrote more than {limit} bytes");
+            }
+        }
+        let replies = self.terminal.take_replies();
+        if !replies.is_empty() {
+            self.pty.write(replies);
+        }
+        if self.terminal.resized()? {
+            eyre::bail!(
+                "the command changed the terminal's size, which a screenshot cannot follow"
+            );
+        }
+        Ok(true)
+    }
+
+    /// Fails when the command, whose output ended, exited unsuccessfully.
+    fn check_exit(&mut self) -> eyre::Result<()> {
+        // The output can end a moment before the command is reaped.
+        let status = loop {
+            if let Some(status) = self.pty.exit_status()? {
+                break status;
+            }
+            if Instant::now() >= self.deadline {
+                eyre::bail!("the command closed its output but did not exit within the timeout");
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
+        if !status.success() {
+            eyre::bail!("the command failed, {status}");
         }
         Ok(())
     }

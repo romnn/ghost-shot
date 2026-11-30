@@ -58,7 +58,7 @@ pub fn guess(output: &[u8], setup: &Setup) -> eyre::Result<Size> {
         cols: MAX_CELLS + 2,
         rows: 2,
     };
-    let mut probe = Terminal::new(probe_size, setup)?;
+    let mut probe = Terminal::recorded(probe_size, setup)?;
     let mut cols = 0;
     let mut rows = 1;
     let mut rest = text;

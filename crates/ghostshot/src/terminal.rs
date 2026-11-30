@@ -53,11 +53,44 @@ pub struct Terminal {
 }
 
 impl Terminal {
-    /// Creates a terminal.
-    ///
-    /// A line feed also returns to the first column, as recorded output with bare line feeds
-    /// expects, until the output itself turns that mode off.
-    pub fn new(size: Size, setup: &Setup) -> eyre::Result<Self> {
+    /// Creates a terminal for recorded output, where a line feed also returns to the first column,
+    /// as output recorded with bare line feeds expects, until the output itself turns that mode
+    /// off.
+    pub fn recorded(size: Size, setup: &Setup) -> eyre::Result<Self> {
+        let mut terminal = Self::new(size, setup)?;
+        terminal.inner.set_default_mode(Mode::LINEFEED, true)?;
+        Ok(terminal)
+    }
+
+    /// Creates a terminal for a running program, answering its queries as Ghostty does, such as
+    /// for the cursor position, the size in cells and pixels, the modes, colors and the color
+    /// scheme, for [`Terminal::take_replies`] to collect; `term` is the terminfo name it reports.
+    pub fn running(size: Size, setup: &Setup, term: &str) -> eyre::Result<Self> {
+        let mut terminal = Self::new(size, setup)?;
+        let replies = Rc::clone(&terminal.replies);
+        terminal.inner.on_pty_write(move |_, bytes| {
+            replies.borrow_mut().extend_from_slice(bytes);
+        })?;
+        let report = SizeReportSize {
+            rows: size.rows,
+            columns: size.cols,
+            cell_width: setup.cell_width,
+            cell_height: setup.cell_height,
+        };
+        terminal.inner.on_size(move |_| Some(report))?;
+        let background = ghostty_rgb(setup.colors.background);
+        // Ghostty's own rule for a light background.
+        let scheme = if background.perceived_luminance() > 0.5 {
+            ColorScheme::Light
+        } else {
+            ColorScheme::Dark
+        };
+        terminal.inner.on_color_scheme(move |_| Some(scheme))?;
+        terminal.inner.set_terminfo_name(term)?;
+        Ok(terminal)
+    }
+
+    fn new(size: Size, setup: &Setup) -> eyre::Result<Self> {
         let Size { cols, rows } = size;
         let Setup {
             cell_width,
@@ -68,7 +101,6 @@ impl Terminal {
         // Images have no size in cells without the cells' size in pixels.
         inner.resize(cols, rows, cell_width, cell_height)?;
         inner.set_kitty_image_storage_limit(Some(IMAGE_STORAGE_LIMIT))?;
-        inner.set_default_mode(Mode::LINEFEED, true)?;
         // A screenshot shows only the screen, so nothing scrolled off it needs keeping; a limit
         // of no bytes turns scrollback off, while one of no lines still keeps a page.
         inner.set_scrollback_max_bytes(Some(0))?;
@@ -107,33 +139,6 @@ impl Terminal {
         Ok(())
     }
 
-    /// Answers a running program's queries as Ghostty does, such as for the cursor position, the
-    /// size in cells and pixels, the modes, colors and the color scheme, for
-    /// [`Terminal::take_replies`] to collect.
-    pub fn answer_queries(&mut self, term: &str) -> eyre::Result<()> {
-        let replies = Rc::clone(&self.replies);
-        self.inner.on_pty_write(move |_, bytes| {
-            replies.borrow_mut().extend_from_slice(bytes);
-        })?;
-        let size = SizeReportSize {
-            rows: self.size.rows,
-            columns: self.size.cols,
-            cell_width: self.cell_width,
-            cell_height: self.cell_height,
-        };
-        self.inner.on_size(move |_| Some(size))?;
-        let background = self.inner.default_bg_color()?.unwrap_or_default();
-        // Ghostty's own rule for a light background.
-        let scheme = if background.perceived_luminance() > 0.5 {
-            ColorScheme::Light
-        } else {
-            ColorScheme::Dark
-        };
-        self.inner.on_color_scheme(move |_| Some(scheme))?;
-        self.inner.set_terminfo_name(term)?;
-        Ok(())
-    }
-
     /// The replies to the program's queries since the last call.
     pub fn take_replies(&self) -> Vec<u8> {
         std::mem::take(&mut *self.replies.borrow_mut())
@@ -163,7 +168,12 @@ impl Terminal {
         if let Some(text) = text {
             event.set_unshifted_codepoint(text.to_ascii_lowercase());
             if !key.ctrl && !key.alt {
-                event.set_utf8(Some(text.to_string()));
+                let typed = if key.shift {
+                    text.to_ascii_uppercase()
+                } else {
+                    text
+                };
+                event.set_utf8(Some(typed.to_string()));
             }
         }
         let mut encoder = key::Encoder::new()?;
@@ -543,11 +553,20 @@ mod tests {
                 palette: [None; 256],
             },
         };
-        let mut terminal = Terminal::new(Size { cols: 10, rows: 2 }, &setup)?;
+        let mut terminal = Terminal::running(Size { cols: 10, rows: 2 }, &setup, "xterm")?;
         expect_that!(terminal.encode_key(&press("down", false))?, eq(b"\x1b[B"));
         expect_that!(terminal.encode_key(&press("H", false))?, eq(b"H"));
+        let shifted = KeyPress {
+            shift: true,
+            ..press("h", false)
+        };
+        expect_that!(terminal.encode_key(&shifted)?, eq(b"H"));
         expect_that!(terminal.encode_key(&press("c", true))?, eq(b"\x03"));
         expect_that!(terminal.encode_key(&press("enter", false))?, eq(b"\r"));
+
+        // A running program's line feed keeps the column, unlike recorded output's.
+        terminal.write(b"abc\nZ\x1b[6n");
+        expect_that!(terminal.take_replies(), eq(b"\x1b[2;5R"));
 
         // Application cursor keys, as full-screen programs turn on.
         terminal.write(b"\x1b[?1h");
