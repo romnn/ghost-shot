@@ -55,7 +55,7 @@ pub enum Layer {
 }
 
 /// One rectangle of a kitty graphics image, in the screen's pixels.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Placement {
     pub layer: Layer,
     pub z: i32,
@@ -72,7 +72,7 @@ pub struct Placement {
 }
 
 /// The part of an image a placement shows, in image pixels.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Source {
     pub x: u32,
     pub y: u32,
@@ -81,7 +81,7 @@ pub struct Source {
 }
 
 /// An image's pixels as premultiplied RGBA, row by row.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
@@ -89,7 +89,7 @@ pub struct Image {
 }
 
 /// A terminal screen as the renderer needs it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Grid {
     /// The rows of cells, all of the same length.
     pub rows: Vec<Vec<Cell>>,

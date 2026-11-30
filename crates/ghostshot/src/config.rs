@@ -5,6 +5,7 @@ use std::marker::PhantomData;
 use std::path::PathBuf;
 
 use color_eyre::eyre::{self, WrapErr as _};
+use indoc::indoc;
 use serde::Deserialize;
 use serde::de::{IgnoredAny, MapAccess, Visitor};
 
@@ -16,13 +17,15 @@ use crate::options::{self, Options, Typeface};
 const BASE: &str = r#"{ "font": { "family": "JetBrains Mono" } }"#;
 
 /// freeze's `full` preset, adapted as `base` is.
-const FULL: &str = r#"{
-    "window": true,
-    "border": { "radius": 8, "width": 1 },
-    "shadow": { "blur": 24, "y": 12 },
-    "margin": [50, 60, 70, 60],
-    "font": { "family": "JetBrains Mono" }
-}"#;
+const FULL: &str = indoc! {r#"
+    {
+        "window": true,
+        "border": { "radius": 8, "width": 1 },
+        "shadow": { "blur": 24, "y": 12 },
+        "margin": [50, 60, 70, 60],
+        "font": { "family": "JetBrains Mono" }
+    }
+"#};
 
 /// What a config sets: the themes to draw, the options for every image, and the options each
 /// variant overrides.

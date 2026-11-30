@@ -10,6 +10,7 @@ use std::process::{Command, Output, Stdio};
 
 use color_eyre::eyre::{self, OptionExt as _, WrapErr as _};
 use googletest::prelude::*;
+use indoc::indoc;
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
@@ -267,12 +268,14 @@ fn applies_presets_under_the_flags() -> eyre::Result<()> {
 fn applies_variant_options_to_their_image() -> eyre::Result<()> {
     let path = config(
         "variants",
-        r##"{
-            "theme": { "light": "Catppuccin Latte", "dark": "Catppuccin Mocha" },
-            "margin": 10,
-            "shadow": { "blur": 4, "color": "#00000080" },
-            "variants": { "Dark": { "shadow": { "color": "#ff000080" } }, "light": {} }
-        }"##,
+        indoc! {r##"
+            {
+                "theme": { "light": "Catppuccin Latte", "dark": "Catppuccin Mocha" },
+                "margin": 10,
+                "shadow": { "blur": 4, "color": "#00000080" },
+                "variants": { "Dark": { "shadow": { "color": "#ff000080" } }, "light": {} }
+            }
+        "##},
     )?;
     let light = render("config-variants", &["-", "-c", &path])?;
     let dark_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("config-variants-dark.png");
@@ -346,17 +349,19 @@ fn reads_freeze_configs() -> eyre::Result<()> {
     // freeze 0.2.2's configurations/base.json.
     let freeze = config(
         "freeze-base",
-        r##"{
-            "window": false,
-            "theme": "charm",
-            "border": { "radius": 0, "width": 0, "color": "#515151" },
-            "shadow": { "blur": 0, "x": 0, "y": 0 },
-            "padding": [20, 40, 20, 20],
-            "margin": "0",
-            "background": "#171717",
-            "font": { "family": "JetBrains Mono", "size": 14, "ligatures": true },
-            "line_height": 1.2
-        }"##,
+        indoc! {r##"
+            {
+                "window": false,
+                "theme": "charm",
+                "border": { "radius": 0, "width": 0, "color": "#515151" },
+                "shadow": { "blur": 0, "x": 0, "y": 0 },
+                "padding": [20, 40, 20, 20],
+                "margin": "0",
+                "background": "#171717",
+                "font": { "family": "JetBrains Mono", "size": 14, "ligatures": true },
+                "line_height": 1.2
+            }
+        "##},
     )?;
     let image = render("freeze-base", &["-", "-c", &freeze])?;
     let flags = render(
@@ -409,6 +414,326 @@ fn reads_freeze_configs() -> eyre::Result<()> {
             "{name}"
         );
     }
+    Ok(())
+}
+
+/// A command's output, captured until it ends, renders as the same output from a file does.
+#[cfg(unix)]
+#[googletest::test]
+fn captures_a_commands_output() -> eyre::Result<()> {
+    let text = r"\033[1;32mhello\033[0m world\n";
+    let captured = render("execute", &["-x", &format!("printf '{text}'")])?;
+    let (_, file) = ghostshot("execute-file", &["-"], b"\x1b[1;32mhello\x1b[0m world\r\n")?;
+    expect_that!(file, some(eq(&captured)));
+    Ok(())
+}
+
+/// A scenario drives a program that queries the terminal and reads its input, one image per shot
+/// and variant.
+#[cfg(unix)]
+#[googletest::test]
+fn runs_a_scenario() -> eyre::Result<()> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("scenario");
+    std::fs::create_dir_all(&dir)?;
+    let app = dir.join("app.sh");
+    // The program waits for the device attributes reply before it draws, as many programs do; it
+    // turns echo off first, as a reply can arrive before `read` would.
+    std::fs::write(
+        &app,
+        indoc! {r#"
+            stty -echo
+            printf '\033[c'
+            IFS= read -rd c reply
+            stty echo
+            printf 'ready %s\r\n' "${reply#?[}"
+            while IFS= read -r line; do printf 'got: %s\r\n' "$line"; done
+        "#},
+    )?;
+    let scenario = dir.join("scenario.txt");
+    std::fs::write(
+        &scenario,
+        indoc! {r#"
+            wait "ready"
+            type "hello\r"
+            wait "got: hello"
+            shot one
+            key w o enter
+            shot two
+        "#},
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_ghostshot"))
+        .args(["-x", &format!("bash {}", app.display()), "--size", "30x4"])
+        .args(["--scenario".as_ref(), scenario.as_os_str()])
+        .args([
+            "--theme",
+            "dark=Catppuccin Mocha",
+            "--theme",
+            "light=Catppuccin Latte",
+        ])
+        .args(["-o".as_ref(), dir.join("shot.png").as_os_str()])
+        .output()?;
+    expect_that!(
+        output.status.success(),
+        eq(true),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Each shot writes its own image and its variant's, as the screen was at the shot.
+    for (name, screen, theme) in [
+        (
+            "one",
+            indoc! {"
+                ready ?62;22
+                hello
+                got: hello"},
+            "Catppuccin Mocha",
+        ),
+        (
+            "one-light",
+            indoc! {"
+                ready ?62;22
+                hello
+                got: hello"},
+            "Catppuccin Latte",
+        ),
+        // The fifth line scrolls the first off the four rows.
+        (
+            "two",
+            indoc! {"
+                got: hello
+                wo
+                got: wo"},
+            "Catppuccin Mocha",
+        ),
+    ] {
+        let image = std::fs::read(dir.join(format!("{name}.png")))?;
+        let args = ["-", "--size", "30x4", "--theme", theme];
+        let (_, expected) = ghostshot(&format!("scenario-{name}"), &args, screen.as_bytes())?;
+        expect_that!(expected, some(eq(&image)), "{name}");
+    }
+    Ok(())
+}
+
+/// A program that never settles or never ends stops at the timeout; this one waits for input.
+#[googletest::test]
+fn stops_at_the_timeout() -> eyre::Result<()> {
+    let command = format!("{:?} -", env!("CARGO_BIN_EXE_ghostshot"));
+    let args = ["-x", &command, "--size", "20x2", "--timeout", "1s"];
+    let (output, image) = ghostshot("timeout", &args, b"")?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("did not settle within the 1s timeout")
+    );
+    Ok(())
+}
+
+/// A command's screen is captured in Windows' pseudo-console as elsewhere.
+#[googletest::test]
+fn captures_a_commands_screen() -> eyre::Result<()> {
+    let command = format!("{:?} --version", env!("CARGO_BIN_EXE_ghostshot"));
+    let (output, image) = ghostshot("version", &["-x", &command, "--size", "30x3"], b"")?;
+    let image = image.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
+    let version = format!("ghostshot {}", env!("CARGO_PKG_VERSION"));
+    let (_, expected) = ghostshot("version-file", &["-", "--size", "30x3"], version.as_bytes())?;
+    expect_that!(expected, some(eq(&image)));
+    Ok(())
+}
+
+/// A command that fails, floods its output, or ends inside a synchronized update writes no
+/// image, and neither does one given a directory that is none.
+#[cfg(unix)]
+#[googletest::test]
+fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
+    // Asks for the cursor position in a loop without ever reading the answers.
+    let deaf = "sh -c 'stty raw -echo; while :; do printf \"\\033[6n\"; done'";
+    let cases: [(&str, &[&str], &str); 5] = [
+        (
+            "deaf",
+            &["-x", deaf, "--size", "20x2", "--timeout", "5s"],
+            "the command",
+        ),
+        (
+            "failed",
+            &["-x", "sh -c 'echo fatal; exit 9'"],
+            "the command failed",
+        ),
+        ("flood", &["-x", "yes", "--timeout", "1s"], "the command"),
+        (
+            "held",
+            &["-x", r"printf '\033[?2026hpartial'", "--size", "20x2"],
+            "synchronized update",
+        ),
+        (
+            "cwd",
+            &["-x", "pwd", "--cwd", "no-such-directory"],
+            "is not a directory",
+        ),
+    ];
+    for (name, args, message) in cases {
+        let started = std::time::Instant::now();
+        let (output, image) = ghostshot(name, args, b"")?;
+        expect_that!(image, none(), "{name}");
+        expect_that!(
+            String::from_utf8(output.stderr)?,
+            contains_substring(message),
+            "{name}"
+        );
+        expect_that!(started.elapsed().as_secs(), lt(10), "{name}");
+    }
+    Ok(())
+}
+
+/// Input after the last shot, such as a key that quits, reaches the program before it is stopped.
+#[cfg(unix)]
+#[googletest::test]
+fn lets_the_program_act_on_input_after_the_last_shot() -> eyre::Result<()> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("quit");
+    std::fs::create_dir_all(&dir)?;
+    let marker = dir.join("quit");
+    if marker.exists() {
+        std::fs::remove_file(&marker)?;
+    }
+    let scenario = dir.join("scenario.txt");
+    std::fs::write(
+        &scenario,
+        indoc! {r#"
+            wait "running"
+            shot running
+            key q
+        "#},
+    )?;
+    let command = format!(
+        // Once it quits, the program closes the terminal and cleans up before it exits.
+        "bash -c 'printf running; read -rsn1 key; exec <&- >&- 2>&-; sleep 0.6; \
+         [ \"$key\" = q ] && touch {}'",
+        marker.display()
+    );
+    let scenario = scenario.to_str().ok_or_eyre("path")?;
+    let args = ["-x", &command, "--size", "20x2", "--scenario", scenario];
+    let (output, _) = ghostshot("quit", &args, b"")?;
+    expect_that!(
+        output.status.success(),
+        eq(true),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    expect_that!(marker.exists(), eq(true));
+    Ok(())
+}
+
+/// A frame drawn within a synchronized update shows, and starts to settle, only when the update
+/// ends, so the frame drawn soon after it is the one captured.
+#[cfg(unix)]
+#[googletest::test]
+fn settles_on_frames_a_viewer_sees() -> eyre::Result<()> {
+    let script = Path::new(env!("CARGO_TARGET_TMPDIR")).join("held.sh");
+    std::fs::write(
+        &script,
+        indoc! {r"
+            printf '\033[?2026hready'; sleep 0.7; printf '\033[?2026l'; sleep 0.1
+            printf '\rfinal'; sleep 5
+        "},
+    )?;
+    let command = format!("bash {}", script.display());
+    let image = render("held", &["-x", &command, "--size", "10x1"])?;
+    let (_, expected) = ghostshot("held-file", &["-", "--size", "10x1"], b"final")?;
+    expect_that!(expected, some(eq(&image)));
+    Ok(())
+}
+
+/// Keys and sleeps keep to the timeout: a key during a burst of output stops at it, and short
+/// sleeps take only their own time.
+#[cfg(unix)]
+#[googletest::test]
+fn keeps_steps_to_the_timeout() -> eyre::Result<()> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("steps");
+    std::fs::create_dir_all(&dir)?;
+    let keys = dir.join("keys.txt");
+    std::fs::write(
+        &keys,
+        indoc! {"
+            key a
+            shot keys
+        "},
+    )?;
+    let burst = "sh -c 'head -c 4000000 /dev/zero | tr \"\\0\" a; sleep 5'";
+    let keys = keys.to_str().ok_or_eyre("path")?;
+    let started = std::time::Instant::now();
+    let args = [
+        "-x",
+        burst,
+        "--size",
+        "20x2",
+        "--timeout",
+        "150ms",
+        "--scenario",
+        keys,
+    ];
+    let (output, _) = ghostshot("keys", &args, b"")?;
+    expect_that!(output.status.success(), eq(false));
+    expect_that!(started.elapsed().as_millis(), lt(1500));
+
+    // Twelve sleeps of 1 ms and a shot fit in a second.
+    let sleeps = dir.join("sleeps.txt");
+    std::fs::write(
+        &sleeps,
+        format!("{}shot sleeps\n", "sleep 1ms\n".repeat(12)),
+    )?;
+    let sleeps = sleeps.to_str().ok_or_eyre("path")?;
+    let args = [
+        "-x",
+        "sh -c 'printf hi; sleep 5'",
+        "--size",
+        "20x2",
+        "--timeout",
+        "1s",
+    ];
+    let (output, _) = ghostshot(
+        "sleeps",
+        &[&args[..], &["--scenario", sleeps]].concat(),
+        b"",
+    )?;
+    expect_that!(
+        output.status.success(),
+        eq(true),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+/// Shots that would write the same file, here `a-light.png` twice, are refused before the
+/// command starts.
+#[googletest::test]
+fn refuses_shots_that_collide() -> eyre::Result<()> {
+    let scenario = Path::new(env!("CARGO_TARGET_TMPDIR")).join("collide.txt");
+    std::fs::write(
+        &scenario,
+        indoc! {"
+            shot a
+            shot A-light
+        "},
+    )?;
+    let args = [
+        "-x",
+        "no-such-command",
+        "--size",
+        "20x2",
+        "--scenario",
+        scenario.to_str().ok_or_eyre("path")?,
+        "--theme",
+        "Catppuccin Mocha",
+        "--theme",
+        "light=Catppuccin Latte",
+    ];
+    let (output, image) = ghostshot("collide", &args, b"")?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("would write")
+    );
     Ok(())
 }
 
@@ -480,7 +805,14 @@ fn window() -> eyre::Result<()> {
 #[googletest::test]
 fn guesses_the_size_lines_need() -> eyre::Result<()> {
     for (name, output, size) in [
-        ("lines", "ab\n\x1b[31mabcd\x1b[0m\n", "4x2"),
+        (
+            "lines",
+            indoc! {"
+                ab
+                \x1b[31mabcd\x1b[0m
+            "},
+            "4x2",
+        ),
         // grep erases after each match, and an erase reaches the cell under the cursor.
         ("grep", "a\x1b[01;31m\x1b[Kmatch\x1b[m\x1b[K rest\n", "11x1"),
         ("erase", "AB\x1b[K\n", "3x1"),

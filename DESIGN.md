@@ -240,7 +240,7 @@ switching a terminal screenshot is replacing the program name:
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `[file]`, stdin                                                                           | same, but stdin only for `-` (never block on a pipe)                                                                                                                          |
 | `-o --output .svg/.png`                                                                   | same                                                                                                                                                                          |
-| `-x --execute "cmd"`                                                                      | same, in a PTY of `--size` (default: as wide as needed, freeze's 80 only if asked), no shell unless the string needs one                                                      |
+| `-x --execute "cmd"`                                                                      | same, in a PTY of `--size`; without it, a PTY as wide as any guess for a command that ends and writes lines; split into words, without a shell                               |
 | `-c --config base\|full\|user\|<file>`                                                    | same JSON keys and presets; `user` is `~/.config/ghostshot/user.json`, read only when asked for; flags win over the config, one option at a time                                |
 | `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same, in points; background defaults to the theme's, padding to 20 on every side                                                                                              |
 | `-r --border.radius`, `--border.width`, `--border.color`                                  | same                                                                                                                                                                          |
@@ -277,11 +277,13 @@ key H
 settle                   # until the screen holds still 500 ms and no synchronized update is open
 send "\e[<0;32;12M"      # raw bytes, for mouse reports
 sleep 200ms
-shot healthcheck         # writes <out-dir>/healthcheck.png and its variants
+shot healthcheck         # writes healthcheck.png next to -o, and its variants
 ```
 
 Every `shot` settles first. The command, size and environment come from the CLI, so one scenario
-file serves one run, and `--execute` alone is a scenario of `settle` and `shot`.
+file serves one run, and `--execute` with `--size` alone is a scenario of `settle` and `shot`. A
+shot captures the live terminal, once per theme variant, so every variant of a running command
+draws cells of one size.
 
 ## 8. Determinism
 
@@ -358,6 +360,8 @@ The settled decisions are recorded in [adr/](adr):
   Ghostty's pinned theme collection built in; the first variant keeps the output name.
 - [ADR 8](adr/0008-a-config-is-read-only-when-asked-for-and-flags-override-it-option-by-option.md):
   a config is read only with `-c`; defaults, config, variant and flags apply in that order.
+- [ADR 9](adr/0009-a-running-command-is-captured-from-the-live-terminal.md): a running command is
+  captured from the live terminal; without `--size`, only lines of text from a command that ends.
 
 ## 12. Not planned
 

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Run a command in a terminal with `-x`/`--execute` and capture it, answering its queries as
+  Ghostty does, optionally driven by a `--scenario` of waits, typed text, keys and shots, with
+  `--env`, `--cwd` and `--timeout`.
 - Config files in freeze's JSON with `-c`, the presets `base` and `full`, `user` for
   `~/.config/ghostshot/user.json`, and `variants` that override options per theme variant.
   `--window=false` turns off a config's window.
