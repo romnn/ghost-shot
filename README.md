@@ -3,9 +3,9 @@
 <p align="center">Terminal screenshots drawn by Ghostty's terminal core.</p>
 
 <p align="center">
-    <a href="#status">Status</a> · <a href="#install">Install</a> ·
-    <a href="#example">Example</a> · <a href="#themes">Themes</a> · <a href="#config">Config</a> ·
-    <a href="#fonts">Fonts</a> ·
+    <a href="#install">Install</a> · <a href="#example">Example</a> ·
+    <a href="#run-a-command">Run a command</a> · <a href="#themes">Themes</a> ·
+    <a href="#config">Config</a> · <a href="#fonts">Fonts</a> · <a href="#svg">SVG</a> ·
     <a href="#compared-to-freeze">Compared to freeze</a>
 </p>
 
@@ -51,36 +51,29 @@ same input always gives the same bytes.
   [freeze](https://github.com/charmbracelet/freeze) does, or recordings of a session, which
   [VHS](https://github.com/charmbracelet/vhs) does.
 
-## Status
-
-> [!WARNING]
-> ghostshot has no release yet, and its command line may still change.
-
-Works today: ANSI files and standard input to PNG and SVG, in freeze's window, with built-in
-fonts, terminal themes and freeze's config files, and commands run in a terminal and driven by a
-scenario. Planned:
-[prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
-
 [DESIGN.md](DESIGN.md) has the requirements, the command line and the decisions behind them.
 
 ## Install
 
-There is no release yet, so build it from source:
+Pick one:
 
 ```bash
-git clone https://github.com/romnn/ghostshot
-cd ghostshot
+# With Homebrew, on macOS or Linux
+brew install --cask romnn/tap/ghostshot
 
-# Zig 0.17.1, which builds libghostty-vt
-mise install zig
+# With mise, from the GitHub release
+mise use -g github:romnn/ghostshot
 
-cargo install --locked --path crates/ghostshot
+# From source, which clones Ghostty and compiles it with Zig 0.17, and takes a few minutes
+git clone https://github.com/romnn/ghostshot && cd ghostshot
+mise exec zig -- cargo install --locked --path crates/ghostshot
 ```
 
-It needs a recent stable Rust, [mise](https://mise.jdx.dev) (or Zig 0.17 on `PATH`), git and
-network. The first build clones Ghostty and compiles it with Zig, which takes a minute or two and
-about 0.7 GB under `target/`. The binary, installed as `~/.cargo/bin/ghostshot`, needs no shared
-libraries beyond the C runtime, and no fonts: the [built-in fonts](#fonts) cover the default output.
+Prebuilt binaries for Linux, macOS 13 or later and Windows are on the
+[releases page](https://github.com/romnn/ghostshot/releases). They need nothing installed besides
+the operating system, and no fonts: the [built-in fonts](#fonts) cover the default output. A source
+build needs a recent stable Rust, [mise](https://mise.jdx.dev) (or Zig 0.17 on `PATH`), git,
+network and about 0.7 GB under `target/`.
 
 ## Example
 

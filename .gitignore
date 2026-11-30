@@ -2,3 +2,6 @@
 /target/
 /.task/
 .cooldown.lock
+
+# goreleaser output
+goreleaser-dist/
