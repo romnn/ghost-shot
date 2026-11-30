@@ -80,8 +80,9 @@ the same image bytes:
 - **A running command** sees a fixed size in cells and pixels, `TERM=xterm-256color` and
   `COLORTERM=truecolor` unless `--env` sets them, and ghostshot's answers to its queries. It
   inherits the rest of ghostshot's environment, and its own clock, time zone and data are the
-  caller's to pin. A shot waits until the screen shows something and has held still for 500 ms
-  outside a synchronized update, or the command has ended and exited successfully
+  caller's to pin. A shot waits, outside a synchronized update, until the screen shows something
+  and has held still for 500 ms, or until the command has ended and exited successfully; a command
+  that ends inside a synchronized update fails
   ([ADR 9](adr/0009-a-running-command-is-captured-from-the-live-terminal.md)); an update the program
   makes after that comes after the shot.
 
