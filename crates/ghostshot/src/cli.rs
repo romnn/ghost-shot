@@ -133,21 +133,21 @@ pub struct Cli {
 
 impl Cli {
     /// The typeface the font flags choose.
-    pub fn typeface(&self) -> Typeface {
+    pub fn typeface(&self) -> Typeface<'_> {
         // freeze's file wins over its family name, which then only labels it.
         if !self.font_files.is_empty() {
-            return Typeface::Files(self.font_files.clone());
+            return Typeface::Files(&self.font_files);
         }
         if let Some(family) = &self.font_family {
-            return Typeface::Family(family.clone());
+            return Typeface::Family(family);
         }
         match self.fonts.as_slice() {
-            [] => Typeface::Family(DEFAULT_FAMILY.to_owned()),
+            [] => Typeface::Family(DEFAULT_FAMILY),
             // One value names a family when it is one; a file of that name is `./name`.
-            [name] if name.to_str().is_some_and(font::is_family) => {
-                Typeface::Family(name.to_string_lossy().into_owned())
+            [name] if let Some(family) = name.to_str().filter(|name| font::is_family(name)) => {
+                Typeface::Family(family)
             }
-            files => Typeface::Files(files.to_vec()),
+            files => Typeface::Files(files),
         }
     }
 
@@ -179,12 +179,11 @@ impl Cli {
 const DEFAULT_FAMILY: &str = "geist-mono";
 
 /// The fonts text is drawn with.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Typeface {
+pub enum Typeface<'a> {
     /// A built-in family, by name.
-    Family(String),
+    Family(&'a str),
     /// Up to four font files of one family.
-    Files(Vec<PathBuf>),
+    Files(&'a [PathBuf]),
 }
 
 /// A terminal size in cells.

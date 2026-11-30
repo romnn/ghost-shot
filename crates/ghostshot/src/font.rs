@@ -122,7 +122,7 @@ pub struct Fonts {
 
 /// The fonts to load, as the command line gives them.
 pub struct FontOptions<'a> {
-    pub typeface: &'a Typeface,
+    pub typeface: Typeface<'a>,
     /// Fonts for characters the family lacks, tried in order before the built-in fallback.
     pub fallbacks: &'a [PathBuf],
     /// The font size in pixels.
