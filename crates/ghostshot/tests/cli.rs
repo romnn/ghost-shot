@@ -179,6 +179,8 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
         ("margins", b"\x1b[10;20r\x1b[?6hA\n"),
         // An escape ends the title early, and the cursor motion after it runs.
         ("title", b"A\x1b]0;title\x1b[4CB\x07C\n"),
+        // A byte that is not UTF-8 draws as a replacement character the guess would not count.
+        ("malformed", b"A\x80B\n"),
         ("image", &image),
     ] {
         let (output, image) = ghostshot(name, &["-"], stdin)?;
@@ -258,6 +260,26 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
         expect_that!(image, none(), "{args:?}");
         expect_that!(output.status.code(), some(eq(2).or(eq(1))), "{args:?}");
     }
+
+    // A guessed screen is bounded in cells, however small the font draws them.
+    let many = format!("{}{}", "x".repeat(1400), "\nx".repeat(1599));
+    let args = [
+        "-",
+        "--font.size",
+        "4",
+        "--scale",
+        "1",
+        "--width",
+        "40",
+        "--height",
+        "40",
+    ];
+    let (output, image) = ghostshot("many-cells", &args, many.as_bytes())?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("--size")
+    );
     Ok(())
 }
 

@@ -33,10 +33,7 @@ pub fn draw(pixmap: &mut Pixmap, window: &tiny_skia::Path, shadow: &Shadow) -> e
     if u64::try_from(padded_width * padded_height)? > MAX_PIXELS {
         eyre::bail!("the shadow's blur reaches over more pixels than ghostshot draws");
     }
-    let mask = Mask::new(
-        pixmap.width() + 2 * reach_px,
-        pixmap.height() + 2 * reach_px,
-    );
+    let mask = Mask::new(u32::try_from(padded_width)?, u32::try_from(padded_height)?);
     let mut mask = mask.ok_or_eyre("the shadow has no pixels")?;
     let offset = |by: i32| float(i64::from(by) + i64::from(reach_px));
     mask.fill_path(

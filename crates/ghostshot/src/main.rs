@@ -32,6 +32,10 @@ const DEFAULT_BACKGROUND: Rgb = Rgb {
     b: 0x34,
 };
 
+/// The most cells a terminal of a guessed size may have, whatever the font size; a thousand
+/// columns by a thousand lines.
+const MAX_GUESSED_CELLS: usize = 1_000_000;
+
 /// The columns a tab moves the cursor at most.
 const TAB_WIDTH: usize = 8;
 
@@ -142,6 +146,11 @@ fn replay(
         eyre::bail!("the input is empty; give a screen size with --size to render a blank one");
     }
 
+    // A terminal draws a byte that is not UTF-8 as a replacement character, which the bound below
+    // would not count.
+    if std::str::from_utf8(output).is_err() {
+        eyre::bail!("the output is not UTF-8, so its width cannot be guessed; give it with --size");
+    }
     let lines = output.split(|&byte| byte == b'\n');
     let rows = lines.clone().count();
     let bound = lines
@@ -154,6 +163,9 @@ fn replay(
                  that size with --size"
             )
         })?;
+    if bound.saturating_mul(rows) > MAX_GUESSED_CELLS {
+        eyre::bail!("the output is too large to guess its size; give it with --size");
+    }
     let (Ok(cols), Ok(rows)) = (u16::try_from(bound), u16::try_from(rows)) else {
         eyre::bail!("the output is larger than a terminal can be; give its size with --size");
     };

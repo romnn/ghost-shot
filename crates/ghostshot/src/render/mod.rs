@@ -255,7 +255,7 @@ fn draw_window(
         .inset(border)
         .rounded(radius.saturating_sub(border))?;
         fill_path(&mut contents, &inside, grid.background);
-        Some(mask(width, height, &inside)?)
+        Some(inside)
     } else {
         None
     };
@@ -264,6 +264,9 @@ fn draw_window(
     }
     let screen = screen::draw(grid, fonts, metrics, screen_width, screen_height);
     if let Some(screen_pixmap) = screen.pixmap {
+        let inside = inside
+            .map(|inside| mask(width, height, &inside))
+            .transpose()?;
         contents.draw_pixmap(
             i32::try_from(padding.left)?,
             i32::try_from(padding.top)?,
