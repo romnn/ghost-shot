@@ -89,14 +89,16 @@ pub struct Cli {
     #[arg(long = "shadow.color", default_value = "#000000", value_parser = parse_rgba)]
     pub shadow_color: Rgba,
 
-    /// The built-in font family to draw text with.
-    #[arg(long = "font.family", default_value = "JetBrains Mono")]
-    pub font_family: String,
-
-    /// A font file to draw text with instead of the built-in family, repeated for up to four
-    /// faces: regular, bold, italic and bold italic, told apart by their own style.
-    #[arg(long = "font.file")]
-    pub font_files: Vec<PathBuf>,
+    /// The font to draw text with: a built-in family, geist-mono, jetbrains-mono, ibm-plex-mono
+    /// or source-code-pro; or a font file, repeated for up to four faces of one family told apart
+    /// by their own style.
+    #[arg(
+        long = "font",
+        visible_aliases = ["font.family", "font.file"],
+        value_name = "FAMILY|FILE",
+        default_value = "geist-mono"
+    )]
+    pub fonts: Vec<String>,
 
     /// A font file for characters the family lacks, such as CJK or emoji; repeatable, tried in
     /// order.

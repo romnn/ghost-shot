@@ -245,6 +245,47 @@ fn shapes_canonically_equivalent_clusters() -> eyre::Result<()> {
     Ok(())
 }
 
+/// Each built-in family draws text in its own look, and freeze's `--font.family` finds one by
+/// its display name.
+#[googletest::test]
+fn draws_with_each_built_in_family() -> eyre::Result<()> {
+    let text = b"\x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m plain\n";
+    let mut images = Vec::new();
+    for family in [
+        "geist-mono",
+        "jetbrains-mono",
+        "ibm-plex-mono",
+        "source-code-pro",
+    ] {
+        let (output, image) = ghostshot(family, &["-", "--font", family], text)?;
+        let image = image
+            .ok_or_else(|| eyre::eyre!("{family}: {}", String::from_utf8_lossy(&output.stderr)))?;
+        expect_that!(
+            images.contains(&image),
+            eq(false),
+            "{family} looks like another family"
+        );
+        images.push(image);
+    }
+
+    let (_, freeze) = ghostshot(
+        "freeze-name",
+        &["-", "--font.family", "JetBrains Mono"],
+        text,
+    )?;
+    expect_that!(freeze.as_ref(), some(eq(&images[1])));
+
+    // A built-in family is the whole family, so it cannot mix with files.
+    let args = ["-", "--font", "geist-mono", "--font", "other.ttf"];
+    let (output, image) = ghostshot("mixed", &args, text)?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("one built-in family")
+    );
+    Ok(())
+}
+
 /// A single font file draws every style, even when it is not a regular face.
 #[googletest::test]
 fn takes_a_single_italic_font_file() -> eyre::Result<()> {

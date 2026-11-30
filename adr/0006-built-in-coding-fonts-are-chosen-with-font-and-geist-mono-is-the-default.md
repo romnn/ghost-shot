@@ -1,0 +1,42 @@
+# 6. Built-in coding fonts are chosen with `--font`, and Geist Mono is the default
+
+**Status:** accepted · **Date:** 2026-11-30 · Supersedes
+[ADR 4](0004-jetbrains-mono-nl-is-the-built-in-default-font.md)
+
+## Context
+
+ADR 4 built in one family, JetBrains Mono NL, and named it with freeze's `--font.family`, while
+`--font.file` took pinned files.
+Screenshots for different projects want different looks, and choosing another font meant finding,
+pinning and passing four files.
+Two flags for one choice, a built-in name or files, also leave open what passing both means.
+
+## Decision
+
+ghostshot builds in four monospace coding families under the SIL Open Font License 1.1, each with
+regular, bold, italic and bold-italic faces:
+
+- Geist Mono (`geist-mono`), the default;
+- JetBrains Mono NL (`jetbrains-mono`), the variant without ligatures;
+- IBM Plex Mono (`ibm-plex-mono`);
+- Source Code Pro (`source-code-pro`).
+
+DejaVu Sans Mono stays built in as the fallback for symbols a family lacks.
+One flag, `--font`, takes either a built-in family's name or up to four font files told apart by
+their own style; freeze's `--font.family` and `--font.file` are aliases of it.
+A family's name may also be written as its display name, such as `"JetBrains Mono"`, ignoring case
+and with spaces for dashes.
+
+## Consequences
+
+The default output changes from JetBrains Mono to Geist Mono.
+The binary grows by about 2 MB of fonts, each carrying its OFL-1.1 license in
+`crates/ghostshot/fonts/`.
+Adding a family is adding its four files, its license and one line to the table of families.
+Ligatures stay unsupported: every cell is shaped on its own.
+
+## References
+
+- `crates/ghostshot/fonts/`, `crates/ghostshot/src/font.rs`
+- [ADR 1](0001-ghostshot-is-licensed-mit-or-apache-2-0.md)
+- [DESIGN.md](../DESIGN.md) §2 (R8) and §7
