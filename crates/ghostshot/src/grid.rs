@@ -100,13 +100,18 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// The number of columns up to the rightmost cell with text or a background of its own.
+    /// The number of columns up to the rightmost cell that draws anything: text, a background of
+    /// its own or a line.
     pub fn used_columns(&self) -> usize {
         self.rows
             .iter()
             .filter_map(|row| {
                 let col = row.iter().rposition(|cell| {
-                    !(cell.text.is_empty() || cell.text == " ") || cell.bg.is_some()
+                    !(cell.text.is_empty() || cell.text == " ")
+                        || cell.bg.is_some()
+                        || cell.underline != Underline::None
+                        || cell.strikethrough
+                        || cell.overline
                 })?;
                 // A wide cell keeps its spacer.
                 let span = if row.get(col)?.wide { 2 } else { 1 };

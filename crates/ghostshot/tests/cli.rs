@@ -83,7 +83,7 @@ fn dimensions(png: &[u8]) -> eyre::Result<(u32, u32)> {
 }
 
 /// A decoded PNG's RGBA pixels and its width.
-fn pixels(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
+fn decode(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;
     let mut buffer = vec![0; reader.output_buffer_size().ok_or_eyre("image too large")?];
     let info = reader.next_frame(&mut buffer)?;
@@ -156,19 +156,81 @@ fn guesses_the_size_from_the_lines() -> eyre::Result<()> {
     Ok(())
 }
 
-/// Output that moves the cursor looks different in another terminal size, so it needs `--size`.
+/// Output that does more than write lines of text only looks right at the size it was recorded
+/// at, so it needs `--size`.
 #[googletest::test]
-fn refuses_to_guess_the_size_of_cursor_motion() -> eyre::Result<()> {
-    let (output, image) = ghostshot("motion", &["-"], b"A\x1b[100CB\n")?;
-    expect_that!(image, none());
-    expect_that!(
-        String::from_utf8(output.stderr)?,
-        contains_substring("--size")
-    );
+fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
+    let image = std::fs::read(golden_dir().join("kitty.ansi"))?;
+    for (name, stdin) in [
+        ("motion", b"A\x1b[100CB\n".as_slice()),
+        ("margins", b"\x1b[10;20r\x1b[?6hA\n"),
+        ("image", &image),
+    ] {
+        let (output, image) = ghostshot(name, &["-"], stdin)?;
+        expect_that!(image, none(), "{name}");
+        expect_that!(
+            String::from_utf8(output.stderr)?,
+            contains_substring("--size"),
+            "{name}"
+        );
+    }
 
     // With a size, the cursor stops at the screen's edge as in any terminal.
     let (_, image) = ghostshot("motion-sized", &["-", "--size", "20x1"], b"A\x1b[100CB\n")?;
     expect_that!(image, some(anything()));
+    Ok(())
+}
+
+/// The guessed width keeps a line's trailing spaces when they draw an underline.
+#[googletest::test]
+fn keeps_decorated_trailing_spaces() -> eyre::Result<()> {
+    let args = ["-", "--padding", "0", "--scale", "1"];
+    let (_, image) = ghostshot("underlined", &args, b"ab\x1b[4m  \x1b[0m\n")?;
+    expect_that!(dimensions(&image.ok_or_eyre("no image")?)?, eq((4 * 8, 17)));
+    Ok(())
+}
+
+/// A cluster that no font has in its own form takes a font that has a canonically equivalent one:
+/// the built-in fonts have `ἆ` but not its decomposition.
+#[googletest::test]
+fn shapes_canonically_equivalent_clusters() -> eyre::Result<()> {
+    let (output, image) = ghostshot("decomposed", &["-"], "\u{3b1}\u{313}\u{342}\n".as_bytes())?;
+    expect_that!(
+        image,
+        some(anything()),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+/// A single font file draws every style, even when it is not a regular face.
+#[googletest::test]
+fn takes_a_single_italic_font_file() -> eyre::Result<()> {
+    let italic = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts/JetBrainsMonoNL-Italic.ttf");
+    let italic = italic.to_str().ok_or_eyre("a non-UTF-8 path")?;
+    let (output, image) = ghostshot("italic", &["-", "--font.file", italic], b"\x1b[1mbold\n")?;
+    expect_that!(
+        image,
+        some(anything()),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+/// Geometry too large to draw fails with a message instead of crashing.
+#[googletest::test]
+fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
+    for args in [
+        &["-", "--margin", "1500000000"][..],
+        &["-", "--shadow.blur", "1e30"],
+        &["-", "--width", "9000", "--height", "9000"],
+    ] {
+        let (output, image) = ghostshot("huge", args, b"A\n")?;
+        expect_that!(image, none(), "{args:?}");
+        expect_that!(output.status.code(), some(eq(2).or(eq(1))), "{args:?}");
+    }
     Ok(())
 }
 
@@ -202,16 +264,49 @@ fn keeps_the_outside_transparent() -> eyre::Result<()> {
         "4",
     ];
     let (_, image) = ghostshot("transparent", &args, b"hello\n")?;
-    let (pixels, width) = pixels(&image.ok_or_eyre("no image")?)?;
-    let rows: Vec<&[u8]> = pixels.chunks_exact(width * 4).collect();
-    let corner = |x: usize, y: usize| -> Option<[u8; 4]> {
-        rows.get(y)?.get(x * 4..x * 4 + 4)?.try_into().ok()
-    };
+    let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
     // The image's corner lies beyond the blur's reach of the window's.
-    expect_that!(corner(0, 0), some(eq([0, 0, 0, 0])));
+    expect_that!(pixel(&pixels, width, 0, 0), some(eq([0, 0, 0, 0])));
     // The window's rounded corner, just inside the margin, shows only shadow, never opaque.
-    let shadowed = corner(40 * 2, 40 * 2).ok_or_eyre("no pixel")?;
-    let [_, _, _, alpha] = shadowed;
+    let [_, _, _, alpha] = pixel(&pixels, width, 40 * 2, 40 * 2).ok_or_eyre("no pixel")?;
     expect_that!(alpha, lt(255));
+
+    // Window controls that do not fit a narrow window stay inside it.
+    let args = [
+        "-",
+        "--window",
+        "--width",
+        "55",
+        "--margin",
+        "12",
+        "--padding",
+        "0",
+    ];
+    let (_, image) = ghostshot("narrow", &args, b"hello\n")?;
+    let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
+    let margin: Vec<[u8; 4]> = (0..pixels.len() / 4 / width)
+        .filter_map(|y| pixel(&pixels, width, width - 1, y))
+        .collect();
+    expect_that!(margin, each(eq(&[0, 0, 0, 0])));
     Ok(())
+}
+
+/// A rounded corner's edge is as transparent whether or not the screen paints its cells, since the
+/// window's outline cuts its contents once.
+#[googletest::test]
+fn cuts_the_corners_once() -> eyre::Result<()> {
+    let args = ["-", "--border.radius", "8", "--padding", "0"];
+    let (_, plain) = ghostshot("corner-plain", &args, b"ab\n")?;
+    let painted = b"\x1b[48;2;40;44;52mab\x1b[0m\n";
+    let (_, painted) = ghostshot("corner-painted", &args, painted)?;
+    let (plain, width) = decode(&plain.ok_or_eyre("no image")?)?;
+    let (painted, _) = decode(&painted.ok_or_eyre("no image")?)?;
+    expect_that!(pixel(&painted, width, 2, 2), eq(pixel(&plain, width, 2, 2)));
+    Ok(())
+}
+
+/// The RGBA of the pixel at `(x, y)` of an image `width` pixels wide.
+fn pixel(pixels: &[u8], width: usize, x: usize, y: usize) -> Option<[u8; 4]> {
+    let at = (y * width + x) * 4;
+    pixels.get(at..at + 4)?.try_into().ok()
 }

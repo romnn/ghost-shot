@@ -16,6 +16,12 @@ pub struct Sprite {
 /// Draws `ch` in a cell of `width` by `height` pixels with light lines `thickness` pixels thick,
 /// or returns `None` when `ch` is not line art.
 pub fn draw(ch: char, width: u32, height: u32, thickness: u32) -> Option<Sprite> {
+    if !matches!(
+        ch,
+        '\u{2500}'..='\u{259F}' | '\u{2800}'..='\u{28FF}' | '\u{E0B0}'..='\u{E0B3}'
+    ) {
+        return None;
+    }
     let mut canvas = Canvas {
         width,
         height,

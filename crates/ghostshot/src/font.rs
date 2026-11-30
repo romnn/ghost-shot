@@ -9,6 +9,8 @@ use color_eyre::eyre::{self, WrapErr as _};
 use swash::scale::image::Content;
 use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::shape::ShapeContext;
+use swash::text::cluster::{CharCluster, Parser, Status, Token};
+use swash::text::{Codepoint, Script};
 use swash::zeno::Format;
 use swash::{FontRef, GlyphId};
 
@@ -47,13 +49,6 @@ impl Face {
             offset: self.offset,
             key: self.key,
         }
-    }
-
-    /// Whether the face has a glyph for every character of `text` that needs one.
-    fn covers(&self, text: &str) -> bool {
-        let charmap = self.font().charmap();
-        text.chars()
-            .all(|ch| is_default_ignorable(ch) || charmap.map(ch) != 0)
     }
 }
 
@@ -142,6 +137,9 @@ impl Fonts {
             0 => charmap.map(' '),
             glyph => glyph,
         };
+        if glyph == 0 {
+            eyre::bail!("the font has neither an `M` nor a space to measure its cells by");
+        }
         let advance = font
             .glyph_metrics(&[])
             .scale(self.size)
@@ -167,7 +165,7 @@ impl Fonts {
 ///
 /// Each file goes to the face its own weight and style say it is.
 /// A missing face is drawn with the nearest one given: bold italic with italic, then bold, and
-/// bold or italic with regular.
+/// bold or italic with regular, which is itself the first face given when no file is regular.
 fn family(files: &[PathBuf]) -> eyre::Result<Vec<Face>> {
     if files.len() > 4 {
         eyre::bail!("--font.file takes at most four faces: regular, bold, italic and bold italic");
@@ -188,7 +186,11 @@ fn family(files: &[PathBuf]) -> eyre::Result<Vec<Face>> {
         *entry = Some(face);
     }
     let [regular, bold, italic, bold_italic] = slots;
-    let regular = regular.ok_or_else(|| eyre::eyre!("--font.file needs a regular face"))?;
+    let regular = regular
+        .or_else(|| bold.clone())
+        .or_else(|| italic.clone())
+        .or_else(|| bold_italic.clone())
+        .ok_or_else(|| eyre::eyre!("--font.file needs a font file"))?;
     let bold_italic = bold_italic
         .or_else(|| italic.clone())
         .or_else(|| bold.clone())
@@ -245,24 +247,14 @@ pub struct Style {
     pub italic: bool,
 }
 
-/// A grapheme cluster as shaped: its text, the style that picks its face and the span it is
-/// centered in.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-struct ClusterKey {
-    text: String,
-    style: Style,
-    span: u32,
-}
-
-/// Shapes grapheme clusters into glyphs and rasterizes them, caching both.
+/// Shapes grapheme clusters into glyphs and rasterizes them.
 ///
-/// The caches only save work: the same cluster always shapes and rasterizes the same way.
+/// The raster cache only saves work: the same glyph always rasterizes the same way.
 pub struct Typesetter<'a> {
     fonts: &'a Fonts,
     metrics: Metrics,
     shape: ShapeContext,
     scale: ScaleContext,
-    clusters: HashMap<ClusterKey, Option<Rc<[PlacedGlyph]>>>,
     glyphs: HashMap<(usize, GlyphId), Option<Rc<Glyph>>>,
 }
 
@@ -273,7 +265,6 @@ impl<'a> Typesetter<'a> {
             metrics,
             shape: ShapeContext::new(),
             scale: ScaleContext::new(),
-            clusters: HashMap::new(),
             glyphs: HashMap::new(),
         }
     }
@@ -281,52 +272,71 @@ impl<'a> Typesetter<'a> {
     /// Shapes a cell's grapheme cluster, centered in a span of `span` pixels, or returns `None`
     /// when no face has a glyph for each of its characters.
     ///
-    /// The cluster takes the first face that covers all of it: the styled face, the regular face,
-    /// then the fallbacks.
-    pub fn shape(&mut self, text: &str, style: Style, span: u32) -> Option<Rc<[PlacedGlyph]>> {
-        let key = ClusterKey {
-            text: text.to_owned(),
-            style,
-            span,
-        };
-        if let Some(shaped) = self.clusters.get(&key) {
-            return shaped.clone();
+    /// The cluster takes the first face that maps all of it, in its own form or a canonically
+    /// equivalent one: the styled face, the regular face, then the fallbacks.
+    pub fn shape(&mut self, text: &str, style: Style, span: u32) -> Option<Vec<PlacedGlyph>> {
+        // Marks and joiners take the script of the character they attach to.
+        let script = text
+            .chars()
+            .map(Codepoint::script)
+            .find(|script| !matches!(script, Script::Common | Script::Inherited | Script::Unknown))
+            .unwrap_or(Script::Latin);
+        let tokens = text.char_indices().map(|(offset, ch)| Token {
+            ch,
+            offset: u32::try_from(offset).unwrap_or(u32::MAX),
+            len: u8::try_from(ch.len_utf8()).unwrap_or(u8::MAX),
+            info: ch.into(),
+            data: 0,
+        });
+        let mut parser = Parser::new(script, tokens);
+        let mut clusters = Vec::new();
+        let mut cluster = CharCluster::new();
+        while parser.next(&mut cluster) {
+            clusters.push(cluster);
         }
+
         let styled = usize::from(style.bold) | usize::from(style.italic) << 1;
-        let candidates = [styled, 0].into_iter().chain(4..self.fonts.faces.len());
-        let shaped = candidates
-            .filter_map(|index| Some((index, self.fonts.faces.get(index)?)))
-            .find(|(_, face)| face.covers(text))
-            .map(|(index, face)| {
-                let mut shaper = self
-                    .shape
-                    .builder(face.font())
-                    .size(self.fonts.size)
-                    .build();
-                shaper.add_str(text);
-                let mut glyphs = Vec::new();
-                let mut pen = 0.0;
-                shaper.shape_with(|cluster| {
-                    for glyph in cluster.glyphs {
-                        glyphs.push((glyph.id, pen + glyph.x, glyph.y));
-                        pen += glyph.advance;
-                    }
-                });
-                // A glyph narrower or wider than its cells, such as a fallback's or a wide
-                // character's, sits in their middle.
-                let offset = (float(span) - pen) / 2.0;
-                glyphs
-                    .into_iter()
-                    .map(|(id, x, y)| PlacedGlyph {
-                        face: index,
-                        id,
-                        x: round(offset + x),
-                        y: self.metrics.baseline - round(y),
-                    })
-                    .collect::<Rc<[_]>>()
-            });
-        self.clusters.insert(key, shaped.clone());
-        shaped
+        let mut candidates = [styled, 0].into_iter().chain(4..self.fonts.faces.len());
+        let (index, face, clusters) = candidates.find_map(|index| {
+            let face = self.fonts.faces.get(index)?;
+            let charmap = face.font().charmap();
+            let mut mapped = clusters.clone();
+            mapped
+                .iter_mut()
+                .all(|cluster| cluster.map(|ch| charmap.map(ch)) == Status::Complete)
+                .then_some((index, face, mapped))
+        })?;
+        let mut shaper = self
+            .shape
+            .builder(face.font())
+            .script(script)
+            .size(self.fonts.size)
+            .build();
+        for cluster in &clusters {
+            shaper.add_cluster(cluster);
+        }
+        let mut glyphs = Vec::new();
+        let mut pen = 0.0;
+        shaper.shape_with(|cluster| {
+            for glyph in cluster.glyphs {
+                glyphs.push((glyph.id, pen + glyph.x, glyph.y));
+                pen += glyph.advance;
+            }
+        });
+        // A glyph narrower or wider than its cells, such as a fallback's or a wide character's,
+        // sits in their middle.
+        let offset = (float(span) - pen) / 2.0;
+        Some(
+            glyphs
+                .into_iter()
+                .map(|(id, x, y)| PlacedGlyph {
+                    face: index,
+                    id,
+                    x: round(offset + x),
+                    y: self.metrics.baseline - round(y),
+                })
+                .collect(),
+        )
     }
 
     /// Rasterizes a placed glyph, or returns `None` for one without pixels, such as a space.
@@ -364,17 +374,35 @@ impl<'a> Typesetter<'a> {
             top: placement.top,
             width: placement.width,
             pixels: match image.content {
-                Content::Color => Pixels::Color(image.data),
+                Content::Color => {
+                    let mut rgba = image.data;
+                    // swash composites a color outline's layers premultiplied, while a color
+                    // bitmap's pixels are straight.
+                    if matches!(image.source, Source::ColorOutline(_)) {
+                        unpremultiply(&mut rgba);
+                    }
+                    Pixels::Color(rgba)
+                }
                 Content::Mask | Content::SubpixelMask => Pixels::Mask(image.data),
             },
         })
     }
 }
 
-/// Whether a font may lack a glyph for `ch` without the text losing anything: joiners and
-/// variation selectors, which shaping consumes.
-fn is_default_ignorable(ch: char) -> bool {
-    matches!(ch, '\u{200B}'..='\u{200F}' | '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+/// Divides each pixel's color by its alpha, rounded.
+fn unpremultiply(rgba: &mut [u8]) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        let [red, green, blue, alpha] = *pixel;
+        if alpha == 0 || alpha == 255 {
+            continue;
+        }
+        let divisor = u32::from(alpha);
+        let channel = |value: u8| {
+            u8::try_from(((u32::from(value) * 255 + divisor / 2) / divisor).min(255))
+                .unwrap_or(u8::MAX)
+        };
+        *pixel = [channel(red), channel(green), channel(blue), alpha];
+    }
 }
 
 /// A pixel position or size as a float.

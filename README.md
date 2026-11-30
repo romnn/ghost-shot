@@ -78,13 +78,13 @@ cd ghostshot
 # Zig 0.17.1, which builds libghostty-vt
 mise install zig
 
-cargo build --release
+cargo install --locked --path crates/ghostshot
 ```
 
 It needs a recent stable Rust, [mise](https://mise.jdx.dev) (or Zig 0.17 on `PATH`), git and
 network. The first build clones Ghostty and compiles it with Zig, which takes a minute or two and
-about 0.7 GB under `target/`. The binary, `target/release/ghostshot`, needs no shared libraries
-beyond the C runtime, and no fonts: JetBrains Mono NL and DejaVu Sans Mono, for the symbols
+about 0.7 GB under `target/`. The binary, installed as `~/.cargo/bin/ghostshot`, needs no shared
+libraries beyond the C runtime, and no fonts: JetBrains Mono NL and DejaVu Sans Mono, for the symbols
 JetBrains Mono lacks, are built in.
 
 ## Example
@@ -104,21 +104,21 @@ JetBrains Mono lacks, are built in.
 
     <img width="50%" alt="bold, dim, italic, inverse, red and default text on a dark background" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/styles-ghostshot.png" />
 
-3. A recorded full screen, such as a TUI's, gives its size, and freeze's window flags style it:
+3. A recorded full screen, such as a TUI's, needs its size, and freeze's window flags style it:
 
     ```bash
     ghostshot screen.ansi --size 150x44 --window --border.radius 8 \
         --background '#0c0c0c' -o screen.png
     ```
 
-    Output that moves the cursor only looks right at the size it was recorded at, so without
-    `--size` ghostshot refuses it instead of guessing.
+    Output that moves the cursor or shows images only looks right at the size it was recorded at,
+    so without `--size` ghostshot refuses it instead of guessing.
 
 kitty graphics images render where the program placed them, both placed directly and drawn through
 Unicode placeholder cells, as review-tui and ratatui-image send them
 ([the input](crates/ghostshot/tests/golden/kitty.ansi)):
 
-<img width="50%" alt="gradient images placed over text, below text, below a cell background and through placeholder cells" src="https://raw.githubusercontent.com/romnn/ghostshot/main/docs/screenshots/kitty-images.png" />
+<img width="50%" alt="gradient images placed over text, below text, below a cell background and through placeholder cells" src="https://raw.githubusercontent.com/romnn/ghostshot/main/crates/ghostshot/tests/golden/kitty.png" />
 
 <details>
 <summary>All options</summary>
@@ -181,7 +181,7 @@ It fixes what freeze 0.2.2 gets wrong:
 - **One font file.** freeze embeds a single `--font.file`, so its PNG draws italic in the regular
   face. ghostshot takes regular, bold, italic and bold italic faces, and fallback fonts.
 - **Line art.** Box drawing, blocks, braille and powerline separators are drawn to fill their cells,
-  so lines join at any line height.
+  so lines join at any line height; only the diagonals `╱╲╳` narrow where they cross a cell corner.
 - **No images.** freeze has no kitty graphics.
 - **A shadow halo.** freeze's black shadow leaves semi-transparent pixels around the rounded
   corners, a gray halo on a light page. ghostshot draws no shadow by default, takes a shadow color

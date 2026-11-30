@@ -247,7 +247,8 @@ switching a terminal screenshot is replacing the program name:
 | `--font.family`, `--font.file`, `--font.size`, `--line-height`                            | same; `--font.file` takes up to four faces (bold and italic told apart by the font's own style bits) and `--font.fallback` more; `--font.family` names a built-in family only |
 
 New flags: `--size <cols>x<rows>` (default for files: the widest line and the line count, for
-output that looks the same in a terminal one cell larger; other output needs `--size`),
+lines of text with colors, styles and links; output that moves the cursor or shows images needs
+`--size`),
 `--theme [<variant>=]<name\|file>` (repeatable), `--scale` (pixels per point, default 2),
 `--scenario <file>`, `--env K=V`, `--cwd`, `--timeout`.
 

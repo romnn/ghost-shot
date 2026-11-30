@@ -1,5 +1,6 @@
 //! The command line, with freeze's names for the window, font and input flags.
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use clap::Parser;
@@ -42,19 +43,19 @@ pub struct Cli {
     pub window: bool,
 
     /// The image's width in points, margin included, which crops or pads the screen.
-    #[arg(short = 'W', long)]
+    #[arg(short = 'W', long, value_parser = parse_length)]
     pub width: Option<f32>,
 
     /// The image's height in points, margin included, which crops or pads the screen.
-    #[arg(short = 'H', long)]
+    #[arg(short = 'H', long, value_parser = parse_length)]
     pub height: Option<f32>,
 
     /// The window's corner radius in points.
-    #[arg(short = 'r', long = "border.radius", default_value_t = 0.0)]
+    #[arg(short = 'r', long = "border.radius", default_value_t = 0.0, value_parser = parse_length)]
     pub border_radius: f32,
 
     /// The window border's width in points.
-    #[arg(long = "border.width", default_value_t = 0.0)]
+    #[arg(long = "border.width", default_value_t = 0.0, value_parser = parse_length)]
     pub border_width: f32,
 
     /// The window border's color.
@@ -63,14 +64,15 @@ pub struct Cli {
 
     /// The shadow's blur, the standard deviation of a Gaussian in points; no shadow when it and
     /// the offsets are zero.
-    #[arg(long = "shadow.blur", default_value_t = 0.0)]
+    #[arg(long = "shadow.blur", default_value_t = 0.0, value_parser = parse_blur)]
     pub shadow_blur: f32,
 
     /// The shadow's horizontal offset in points.
     #[arg(
         long = "shadow.x",
         default_value_t = 0.0,
-        allow_negative_numbers = true
+        allow_negative_numbers = true,
+        value_parser = parse_offset
     )]
     pub shadow_x: f32,
 
@@ -78,7 +80,8 @@ pub struct Cli {
     #[arg(
         long = "shadow.y",
         default_value_t = 0.0,
-        allow_negative_numbers = true
+        allow_negative_numbers = true,
+        value_parser = parse_offset
     )]
     pub shadow_y: f32,
 
@@ -101,15 +104,15 @@ pub struct Cli {
     pub font_fallbacks: Vec<PathBuf>,
 
     /// The font size in points.
-    #[arg(long = "font.size", default_value_t = 14.0, value_parser = parse_positive)]
+    #[arg(long = "font.size", default_value_t = 14.0, value_parser = parse_font_size)]
     pub font_size: f32,
 
     /// The cell height relative to the font size.
-    #[arg(long = "line-height", default_value_t = 1.2, value_parser = parse_positive)]
+    #[arg(long = "line-height", default_value_t = 1.2, value_parser = parse_line_height)]
     pub line_height: f32,
 
     /// The pixels per point.
-    #[arg(long, default_value_t = 2.0, value_parser = parse_positive)]
+    #[arg(long, default_value_t = 2.0, value_parser = parse_scale)]
     pub scale: f32,
 
     /// Draws characters no font has a glyph for as blanks instead of failing.
@@ -150,21 +153,64 @@ pub struct Size {
 }
 
 fn parse_size(value: &str) -> Result<Size, String> {
-    let error = || format!("expected COLSxROWS with both at least 1, such as 80x24, not {value}");
+    let error =
+        || format!("expected COLSxROWS, each from 1 to {MAX_CELLS}, such as 80x24, not {value}");
     let (cols, rows) = value.split_once('x').ok_or_else(error)?;
     let (Ok(cols), Ok(rows)) = (cols.parse(), rows.parse()) else {
         return Err(error());
     };
-    if cols == 0 || rows == 0 {
+    if !(1..=MAX_CELLS).contains(&cols) || !(1..=MAX_CELLS).contains(&rows) {
         return Err(error());
     }
     Ok(Size { cols, rows })
 }
 
-fn parse_positive(value: &str) -> Result<f32, String> {
+/// The largest length in points, which keeps every image size within 32 bits of pixels.
+const MAX_LENGTH: f32 = 10_000.0;
+
+/// The largest terminal size in cells.
+pub const MAX_CELLS: u16 = 4096;
+
+fn parse_length(value: &str) -> Result<f32, String> {
+    parse_number(value, 0.0..=MAX_LENGTH)
+}
+
+fn parse_offset(value: &str) -> Result<f32, String> {
+    parse_number(value, -MAX_LENGTH..=MAX_LENGTH)
+}
+
+/// A blur wider than this takes more memory than any shadow needs.
+fn parse_blur(value: &str) -> Result<f32, String> {
+    parse_number(value, 0.0..=50.0)
+}
+
+fn parse_font_size(value: &str) -> Result<f32, String> {
+    parse_positive(value, 1000.0)
+}
+
+fn parse_line_height(value: &str) -> Result<f32, String> {
+    parse_positive(value, 10.0)
+}
+
+fn parse_scale(value: &str) -> Result<f32, String> {
+    parse_positive(value, 16.0)
+}
+
+fn parse_positive(value: &str, max: f32) -> Result<f32, String> {
+    match parse_number(value, 0.0..=max)? {
+        0.0 => Err(format!("expected a number above 0, not {value}")),
+        number => Ok(number),
+    }
+}
+
+fn parse_number(value: &str, range: RangeInclusive<f32>) -> Result<f32, String> {
     match value.parse::<f32>() {
-        Ok(number) if number > 0.0 && number.is_finite() => Ok(number),
-        _ => Err(format!("expected a positive number, not {value}")),
+        Ok(number) if range.contains(&number) => Ok(number),
+        _ => Err(format!(
+            "expected a number from {} to {}, not {value}",
+            range.start(),
+            range.end()
+        )),
     }
 }
 
@@ -172,7 +218,7 @@ fn parse_sides(value: &str) -> Result<Sides, String> {
     let lengths = value
         .split(',')
         .map(|length| match length.trim().parse::<f32>() {
-            Ok(length) if length >= 0.0 && length.is_finite() => Ok(length),
+            Ok(length) if (0.0..=MAX_LENGTH).contains(&length) => Ok(length),
             _ => Err(format!("{length} is not a length in points")),
         })
         .collect::<Result<Vec<_>, _>>()?;

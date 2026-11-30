@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use clap::Parser as _;
 use color_eyre::eyre::{self, WrapErr as _};
 
-use crate::cli::{Cli, Size};
+use crate::cli::{Cli, MAX_CELLS, Size};
 use crate::font::{FontOptions, Fonts, Metrics};
 use crate::grid::{Grid, Rgb};
 use crate::terminal::{Setup, Terminal};
@@ -52,6 +52,7 @@ fn main() -> ExitCode {
 
 /// Renders the output `cli` names into a PNG.
 fn screenshot(cli: &Cli) -> eyre::Result<Vec<u8>> {
+    terminal::install_png_decoder()?;
     let output = read(&cli.input)?;
     let fonts = Fonts::load(&FontOptions {
         family: &cli.font_family,
@@ -98,11 +99,12 @@ struct Colors {
 
 /// Replays recorded output in a terminal of `size`, or of the size the output needs.
 ///
-/// Without a size, the terminal has a row per line and as many columns as the longest line can
-/// fill, and the screen is cropped to the columns actually used.
-/// Output that moves the cursor or erases to the edge of the screen looks different in a terminal
-/// of another size, so a replay one cell larger must give the same screen, or the size is
-/// required.
+/// Without a size, the output must be lines of text: colors, styles and links, erased to the end
+/// of the line at most.
+/// Such output looks the same in any terminal its lines fit in, so the terminal gets a row per
+/// line and as many columns as the longest line can fill, and the screen is cropped to the columns
+/// it uses.
+/// Anything else, such as cursor motion or images, depends on the size it was recorded at.
 fn replay(
     output: &[u8],
     size: Option<Size>,
@@ -114,10 +116,10 @@ fn replay(
         .strip_suffix(b"\r\n")
         .or_else(|| output.strip_suffix(b"\n"))
         .unwrap_or(output);
-    let screen = |cols: usize, rows: usize| -> eyre::Result<Grid> {
+    let screen = |cols: u16, rows: u16| -> eyre::Result<Grid> {
         let mut terminal = Terminal::new(Setup {
-            cols: u16::try_from(cols)?,
-            rows: u16::try_from(rows)?,
+            cols,
+            rows,
             cell_width: metrics.cell_width,
             cell_height: metrics.cell_height,
             foreground: colors.foreground,
@@ -127,7 +129,7 @@ fn replay(
         terminal.grid()
     };
     if let Some(Size { cols, rows }) = size {
-        return screen(usize::from(cols), usize::from(rows));
+        return screen(cols, rows);
     }
     if output.is_empty() {
         eyre::bail!("the input is empty; give a screen size with --size to render a blank one");
@@ -135,51 +137,62 @@ fn replay(
 
     let lines = output.split(|&byte| byte == b'\n');
     let rows = lines.clone().count();
-    let bound = lines.map(columns_bound).max().unwrap_or(0);
-    let mut grid = screen(bound, rows)?;
-    let mut larger = screen(bound + 1, rows + 1)?;
-    let cols = grid.used_columns();
-    let same_width = larger.used_columns() == cols;
-    grid.truncate(cols, rows);
-    larger.truncate(cols, rows);
-    if !same_width || grid.rows != larger.rows {
-        eyre::bail!(
-            "the output moves the cursor or erases to the screen's edge, so its screen size \
-             cannot be guessed; give it with --size"
-        );
+    let bound = lines
+        .map(line_columns)
+        .try_fold(0, |widest, columns| Some(widest.max(columns?)))
+        .ok_or_else(|| {
+            eyre::eyre!(
+                "the output does more than write lines of text, such as moving the cursor or \
+                 showing images, so it only looks right at the size it was recorded at; give \
+                 that size with --size"
+            )
+        })?;
+    let (Ok(cols), Ok(rows)) = (u16::try_from(bound), u16::try_from(rows)) else {
+        eyre::bail!("the output is larger than a terminal can be; give its size with --size");
+    };
+    if cols > MAX_CELLS || rows > MAX_CELLS {
+        eyre::bail!("the output is more than {MAX_CELLS} columns or lines wide");
     }
+    let mut grid = screen(cols.max(1), rows)?;
+    grid.truncate(grid.used_columns(), usize::from(rows));
     Ok(grid)
 }
 
-/// The most columns `line` can fill: a column per byte of text, which a character never takes
-/// fewer bytes than columns for, and [`TAB_WIDTH`] per tab.
+/// The most columns a line of text can fill, or `None` when it does more than write text.
 ///
-/// Escape sequences fill no columns.
-/// Those that move the cursor are left to the replay check in [`replay`].
-fn columns_bound(line: &[u8]) -> usize {
+/// Each byte of text fills at most one column, since no character takes fewer bytes than columns,
+/// and a tab fills at most [`TAB_WIDTH`].
+/// Colors and styles (SGR), erasing to the end of the line (EL) and strings such as links (OSC)
+/// fill none.
+fn line_columns(line: &[u8]) -> Option<usize> {
     let mut columns = 0;
     let mut bytes = line.iter().copied().peekable();
     while let Some(byte) = bytes.next() {
         match byte {
             b'\t' => columns += TAB_WIDTH,
-            0x1b => match bytes.next() {
+            // A carriage return, a backspace and a bell stay on the line.
+            b'\r' | 0x08 | 0x07 => {}
+            0x1b => match bytes.next()? {
                 // A control sequence ends at its final byte, `@` to `~`.
-                Some(b'[') => {
-                    bytes.by_ref().find(|byte| (0x40..=0x7e).contains(byte));
-                }
-                // A string ends at BEL or ST, `ESC \`: OSC, DCS, APC (kitty graphics), PM, SOS.
-                Some(b']' | b'P' | b'_' | b'^' | b'X') => {
-                    while let Some(byte) = bytes.next() {
-                        if byte == 0x07 || byte == 0x1b && bytes.next_if_eq(&b'\\').is_some() {
-                            break;
-                        }
+                b'[' => {
+                    let last = bytes.by_ref().find(|byte| (0x40..=0x7e).contains(byte))?;
+                    if !matches!(last, b'm' | b'K') {
+                        return None;
                     }
                 }
-                _ => {}
+                // An operating system command, such as a link, ends at BEL or ST, `ESC \`.
+                b']' => loop {
+                    match bytes.next()? {
+                        0x07 => break,
+                        0x1b if bytes.next_if_eq(&b'\\').is_some() => break,
+                        _ => {}
+                    }
+                },
+                _ => return None,
             },
-            0x00..=0x1f | 0x7f => {}
+            0x00..=0x1f | 0x7f => return None,
             _ => columns += 1,
         }
     }
-    columns
+    Some(columns)
 }

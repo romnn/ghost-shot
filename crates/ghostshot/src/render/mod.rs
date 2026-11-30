@@ -90,6 +90,9 @@ const CONTROL_SPACING: f32 = 19.0;
 const CONTROL_TOP: f32 = 12.0;
 const CONTROL_PADDING: f32 = 15.0;
 
+/// The most pixels an image may have, which bounds its memory to a gigabyte.
+const MAX_PIXELS: u64 = 1 << 28;
+
 /// A PNG of a screen and the grapheme clusters no font had glyphs for.
 pub struct Rendered {
     pub png: Vec<u8>,
@@ -129,22 +132,25 @@ pub fn render(
         });
     let width = margin.left + window_width + margin.right;
     let height = margin.top + window_height + margin.bottom;
+    if u64::from(width) * u64::from(height) > MAX_PIXELS {
+        eyre::bail!("the image would be {width} by {height} pixels, more than ghostshot draws");
+    }
     let mut pixmap = Pixmap::new(width, height).ok_or_eyre("the image has no pixels")?;
 
-    // Shadow and window
+    // Shadow
     let radius = px(frame.border.radius);
-    let border = px(frame.border.width);
     let window = Rect {
         x: margin.left,
         y: margin.top,
         width: window_width,
         height: window_height,
     };
+    let outline = window.rounded(radius)?;
     let shadow = frame.shadow;
     if shadow.blur > 0.0 || shadow.x != 0.0 || shadow.y != 0.0 {
         shadow::draw(
             &mut pixmap,
-            &window.rounded(radius)?,
+            &outline,
             &shadow::Shadow {
                 sigma: shadow.blur * frame.scale,
                 x: round(shadow.x * frame.scale),
@@ -153,41 +159,55 @@ pub fn render(
             },
         );
     }
-    let background = grid.background;
-    let inside = window.inset(border);
-    if border > 0 {
-        fill_path(&mut pixmap, &window.rounded(radius)?, frame.border.color);
-    }
-    let inside_path = inside.rounded(radius.saturating_sub(border))?;
-    fill_path(&mut pixmap, &inside_path, background);
-    if frame.controls {
-        for (color, index) in CONTROL_COLORS.into_iter().zip(1..) {
-            let center_x =
-                float(window.x) + (float(index) * CONTROL_SPACING - CONTROL_RADIUS) * frame.scale;
-            let center_y = float(window.y) + CONTROL_TOP * frame.scale;
-            let circle = PathBuilder::from_circle(center_x, center_y, CONTROL_RADIUS * frame.scale)
-                .ok_or_eyre("the window controls have no size")?;
-            fill_path(&mut pixmap, &circle, color);
-        }
-    }
 
-    // Screen, cropped to the window's inside less its padding
+    // Window: border, background, controls and screen, all opaque
+    let mut contents =
+        Pixmap::new(window_width, window_height).ok_or_eyre("the window has no pixels")?;
+    let border = px(frame.border.width);
+    contents.fill(color(if border > 0 {
+        frame.border.color
+    } else {
+        grid.background
+    }));
+    let inside = Rect {
+        x: 0,
+        y: 0,
+        width: window_width,
+        height: window_height,
+    }
+    .inset(border)
+    .rounded(radius.saturating_sub(border))?;
+    if border > 0 {
+        fill_path(&mut contents, &inside, grid.background);
+    }
+    if frame.controls {
+        draw_controls(&mut contents, frame.scale)?;
+    }
+    // The screen is cropped to the window less its padding and kept inside the border.
     let visible_width = screen_width.min(window_width.saturating_sub(padding.left + padding.right));
     let visible_height =
         screen_height.min(window_height.saturating_sub(padding.top + padding.bottom));
     let screen = screen::draw(grid, fonts, metrics, visible_width, visible_height);
     if let Some(screen_pixmap) = screen.pixmap {
-        let mut clip = Mask::new(width, height).ok_or_eyre("the image has no pixels")?;
-        clip.fill_path(&inside_path, FillRule::Winding, true, Transform::identity());
-        pixmap.draw_pixmap(
-            i32::try_from(window.x + padding.left)?,
-            i32::try_from(window.y + padding.top)?,
+        contents.draw_pixmap(
+            i32::try_from(padding.left)?,
+            i32::try_from(padding.top)?,
             screen_pixmap.as_ref(),
             &PixmapPaint::default(),
             Transform::identity(),
-            Some(&clip),
+            Some(&mask(window_width, window_height, &inside)?),
         );
     }
+
+    // The window's outline cuts its corners once, so an edge pixel is as opaque as it is covered.
+    pixmap.draw_pixmap(
+        i32::try_from(window.x)?,
+        i32::try_from(window.y)?,
+        contents.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        Some(&mask(width, height, &outline)?),
+    );
 
     Ok(Rendered {
         png: pixmap.encode_png()?,
@@ -269,6 +289,29 @@ impl Rect {
         path.close();
         path.finish().ok_or_eyre("the window has no pixels")
     }
+}
+
+/// Draws freeze's window controls at the window's top left.
+fn draw_controls(window: &mut Pixmap, scale: f32) -> eyre::Result<()> {
+    for (color, index) in CONTROL_COLORS.into_iter().zip(1..) {
+        let center_x = (float(index) * CONTROL_SPACING - CONTROL_RADIUS) * scale;
+        let center_y = CONTROL_TOP * scale;
+        let circle = PathBuilder::from_circle(center_x, center_y, CONTROL_RADIUS * scale)
+            .ok_or_eyre("the window controls have no size")?;
+        fill_path(window, &circle, color);
+    }
+    Ok(())
+}
+
+/// An anti-aliased mask of `path` in an area of `width` by `height` pixels.
+fn mask(width: u32, height: u32, path: &tiny_skia::Path) -> eyre::Result<Mask> {
+    let mut mask = Mask::new(width, height).ok_or_eyre("the image has no pixels")?;
+    mask.fill_path(path, FillRule::Winding, true, Transform::identity());
+    Ok(mask)
+}
+
+fn color(color: Rgb) -> tiny_skia::Color {
+    tiny_skia::Color::from_rgba8(color.r, color.g, color.b, 255)
 }
 
 fn fill_path(pixmap: &mut Pixmap, path: &tiny_skia::Path, color: Rgb) {

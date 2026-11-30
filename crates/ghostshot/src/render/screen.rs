@@ -132,7 +132,7 @@ impl Text<'_> {
             self.missing.push(cell.text.clone());
             return;
         };
-        for &placed in glyphs.iter() {
+        for &placed in &glyphs {
             let Some(glyph) = self.typesetter.glyph(placed) else {
                 continue;
             };

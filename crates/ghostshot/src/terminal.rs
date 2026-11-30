@@ -42,7 +42,6 @@ impl Terminal {
     /// A line feed also returns to the first column, as recorded output with bare line feeds
     /// expects, until the output itself turns that mode off.
     pub fn new(setup: Setup) -> eyre::Result<Self> {
-        install_png_decoder()?;
         let Setup {
             cols,
             rows,
@@ -195,13 +194,13 @@ fn rows(snapshot: &Snapshot<'_, '_>, colors: &Colors) -> eyre::Result<Vec<Vec<Ce
     Ok(rows)
 }
 
-/// Installs the decoder libghostty-vt hands kitty images sent as PNG to, once per process.
-fn install_png_decoder() -> eyre::Result<()> {
-    match sys::PNG_DECODER.install_with(|| Box::leak(Box::new(sys::RustPngDecoder::new()))) {
-        // An installed decoder is refused as an invalid value.
-        Ok(()) | Err(libghostty_vt::Error::InvalidValue) => Ok(()),
-        Err(err) => Err(err.into()),
-    }
+/// The decoder libghostty-vt hands kitty images sent as PNG to.
+static PNG_DECODER: sys::RustPngDecoder = sys::RustPngDecoder::new();
+
+/// Installs the PNG decoder; call it once, before creating a terminal.
+pub fn install_png_decoder() -> eyre::Result<()> {
+    sys::PNG_DECODER.install_with(|| &PNG_DECODER)?;
+    Ok(())
 }
 
 fn rgb(color: color::Rgb) -> Rgb {
