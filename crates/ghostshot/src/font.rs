@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use color_eyre::eyre::{self, WrapErr as _};
 
-use crate::cli::Typeface;
+use crate::options::Typeface;
 use skrifa::raw::TableProvider as _;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Scaler, Source, StrikeWith};
@@ -122,7 +122,7 @@ pub struct Fonts {
 
 /// The fonts to load, as the command line gives them.
 pub struct FontOptions<'a> {
-    pub typeface: Typeface<'a>,
+    pub typeface: &'a Typeface,
     /// Fonts for characters the family lacks, tried in order before the built-in fallback.
     pub fallbacks: &'a [PathBuf],
     /// The font size in pixels.

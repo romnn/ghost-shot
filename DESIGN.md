@@ -50,8 +50,8 @@ Themes:
   `foreground`, `cursor-color`, `cursor-text`, `selection-*`). Truecolor cells pass through
   unchanged. Ghostty's theme collection is built in under Ghostty's names.
 - R7. Several variants in one run, such as `--theme dark=<x> --theme light=<y>`: the first writes
-  `name.png`, every other `name-<variant>.png`. A variant may override any option (a lighter
-  shadow for the light image, say).
+  `name.png`, every other `name-<variant>.png`. A variant in the config may override any option
+  the config sets (a lighter shadow for the light image, say).
 
 Rendering:
 
@@ -241,7 +241,7 @@ switching a terminal screenshot is replacing the program name:
 | `[file]`, stdin                                                                           | same, but stdin only for `-` (never block on a pipe)                                                                                                                          |
 | `-o --output .svg/.png`                                                                   | same                                                                                                                                                                          |
 | `-x --execute "cmd"`                                                                      | same, in a PTY of `--size` (default: as wide as needed, freeze's 80 only if asked), no shell unless the string needs one                                                      |
-| `-c --config base\|full\|user\|<file>`                                                    | same JSON keys and presets; `user` is `~/.config/ghostshot/user.json`                                                                                                         |
+| `-c --config base\|full\|user\|<file>`                                                    | same JSON keys and presets; `user` is `~/.config/ghostshot/user.json`, read only when asked for; flags win over the config, one option at a time                                |
 | `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same, in points; background defaults to the theme's, padding to 20 on every side                                                                                              |
 | `-r --border.radius`, `--border.width`, `--border.color`                                  | same                                                                                                                                                                          |
 | `--shadow.blur`, `--shadow.x`, `--shadow.y`                                               | same, plus `--shadow.color #rrggbbaa`                                                                                                                                         |
@@ -356,6 +356,8 @@ The settled decisions are recorded in [adr/](adr):
   four built-in coding families chosen with `--font`, Geist Mono by default.
 - [ADR 7](adr/0007-themes-are-ghosttys-pinned-collection-and-the-first-variant-keeps-the-output-name.md):
   Ghostty's pinned theme collection built in; the first variant keeps the output name.
+- [ADR 8](adr/0008-a-config-is-read-only-when-asked-for-and-flags-override-it-option-by-option.md):
+  a config is read only with `-c`; defaults, config, variant and flags apply in that order.
 
 ## 12. Not planned
 

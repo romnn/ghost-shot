@@ -1,0 +1,327 @@
+//! Config files in freeze's JSON, the built-in presets, and the options each variant overrides.
+
+use std::fmt;
+use std::marker::PhantomData;
+use std::path::PathBuf;
+
+use color_eyre::eyre::{self, WrapErr as _};
+use serde::Deserialize;
+use serde::de::{IgnoredAny, MapAccess, Visitor};
+
+use crate::cli::ThemeChoice;
+use crate::options::{self, Options, Typeface};
+
+/// freeze's `base` preset with ghostshot's padding, and the theme's background instead of a fixed
+/// one.
+const BASE: &str = r#"{ "font": { "family": "JetBrains Mono" } }"#;
+
+/// freeze's `full` preset, adapted as `base` is.
+const FULL: &str = r#"{
+    "window": true,
+    "border": { "radius": 8, "width": 1 },
+    "shadow": { "blur": 24, "y": 12 },
+    "margin": [50, 60, 70, 60],
+    "font": { "family": "JetBrains Mono" }
+}"#;
+
+/// What a config sets: the themes to draw, the options for every image, and the options each
+/// variant overrides.
+#[derive(Debug, Default)]
+pub struct Config {
+    pub themes: Vec<ThemeChoice>,
+    pub options: Options,
+    pub variants: Vec<(String, Options)>,
+}
+
+/// Loads the preset `base` or `full`, the user's config for `user`, or else the config file at
+/// `selection`; a file named like a preset is given as `./name`.
+///
+/// The user's config is `$XDG_CONFIG_HOME/ghostshot/user.json`, or under `~/.config` when that is
+/// unset or relative.
+///
+/// # Errors
+///
+/// Returns an error when the file cannot be read, is not a config, or sets a value out of range.
+pub fn load(selection: &str) -> eyre::Result<Config> {
+    let text = match selection {
+        "base" => BASE.to_owned(),
+        "full" => FULL.to_owned(),
+        "user" => read(&user_config()?)?,
+        path => read(&PathBuf::from(path))?,
+    };
+    let raw: Raw = serde_json::from_str(&text)
+        .wrap_err_with(|| format!("config {selection} is not ghostshot's or freeze's JSON"))?;
+    raw.into_config()
+        .wrap_err_with(|| format!("config {selection}"))
+}
+
+fn user_config() -> eyre::Result<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        // The XDG specification ignores a relative directory.
+        .filter(|dir| dir.is_absolute())
+        .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
+        .ok_or_else(|| eyre::eyre!("there is no home directory to find the user's config in"))?;
+    Ok(base.join("ghostshot").join("user.json"))
+}
+
+fn read(path: &PathBuf) -> eyre::Result<String> {
+    std::fs::read_to_string(path).wrap_err_with(|| format!("failed to read {}", path.display()))
+}
+
+/// A config as freeze writes it, with ghostshot's `shadow.color` and `variants`.
+///
+/// Keys of freeze's that do not apply to a terminal screenshot are accepted and ignored; any other
+/// key is an error, so a misspelled one never draws a plausible but wrong image.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Raw {
+    theme: Option<RawTheme>,
+    variants: Option<Ordered<Raw>>,
+    window: Option<bool>,
+    padding: Option<RawSides>,
+    margin: Option<RawSides>,
+    background: Option<String>,
+    width: Option<f32>,
+    height: Option<f32>,
+    border: Option<RawBorder>,
+    shadow: Option<RawShadow>,
+    font: Option<RawFont>,
+    line_height: Option<f32>,
+    // freeze's code highlighting, line selection and own settings, accepted and dropped.
+    #[serde(rename = "language")]
+    _language: Option<IgnoredAny>,
+    #[serde(rename = "wrap")]
+    _wrap: Option<IgnoredAny>,
+    #[serde(rename = "show_line_numbers")]
+    _show_line_numbers: Option<IgnoredAny>,
+    #[serde(rename = "output")]
+    _output: Option<IgnoredAny>,
+    #[serde(rename = "config")]
+    _config: Option<IgnoredAny>,
+    #[serde(rename = "version")]
+    _version: Option<IgnoredAny>,
+    #[serde(rename = "Input")]
+    _input: Option<IgnoredAny>,
+    #[serde(rename = "Interactive")]
+    _interactive: Option<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBorder {
+    radius: Option<f32>,
+    width: Option<f32>,
+    color: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawShadow {
+    blur: Option<f32>,
+    x: Option<f32>,
+    y: Option<f32>,
+    color: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFont {
+    family: Option<String>,
+    file: Option<RawFiles>,
+    size: Option<f32>,
+    // Every cell is shaped on its own, so there are no ligatures to turn on.
+    #[serde(rename = "ligatures")]
+    _ligatures: Option<IgnoredAny>,
+}
+
+/// Lengths as freeze takes them: a number, a list of them, or a string such as `"0"`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawSides {
+    One(f32),
+    List(Vec<f32>),
+    Text(String),
+}
+
+/// One font file, as freeze takes it, or several faces.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawFiles {
+    One(PathBuf),
+    List(Vec<PathBuf>),
+}
+
+/// A theme for one image, or an object of variant names and themes, in the file's order.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawTheme {
+    One(String),
+    Variants(Ordered<String>),
+}
+
+/// An object's entries in the file's order, duplicates kept, so the first variant stays first and
+/// a repeated name is reported rather than lost.
+struct Ordered<T>(Vec<(String, T)>);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Ordered<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct OrderedVisitor<T>(PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for OrderedVisitor<T> {
+            type Value = Ordered<T>;
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Ordered<T>, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Ordered(entries))
+            }
+        }
+        deserializer.deserialize_map(OrderedVisitor(PhantomData))
+    }
+}
+
+impl Raw {
+    fn into_config(self) -> eyre::Result<Config> {
+        let themes = match &self.theme {
+            Some(RawTheme::Variants(Ordered(variants))) => variants
+                .iter()
+                .map(|(variant, theme)| ThemeChoice {
+                    variant: Some(variant.clone()),
+                    theme: theme.clone(),
+                })
+                .collect(),
+            _ => self
+                .theme_name()
+                .map(|theme| ThemeChoice {
+                    variant: None,
+                    theme: theme.to_owned(),
+                })
+                .into_iter()
+                .collect(),
+        };
+        let mut variants: Vec<(String, Options)> = Vec::new();
+        for (name, raw) in self.variants.iter().flat_map(|Ordered(entries)| entries) {
+            if variants
+                .iter()
+                .any(|(other, _)| other.eq_ignore_ascii_case(name))
+            {
+                eyre::bail!("variants.{name} is given twice");
+            }
+            if raw.theme.is_some() || raw.variants.is_some() {
+                eyre::bail!(
+                    "variants.{name} sets a theme or variants, which only the top level sets"
+                );
+            }
+            let options = raw.options().wrap_err_with(|| format!("variants.{name}"))?;
+            variants.push((name.clone(), options));
+        }
+        Ok(Config {
+            themes,
+            options: self.options()?,
+            variants,
+        })
+    }
+
+    /// The theme a single `theme` names, unless it is empty or freeze's `charm`, a syntax theme.
+    fn theme_name(&self) -> Option<&str> {
+        match &self.theme {
+            Some(RawTheme::One(theme)) if !theme.is_empty() && theme != "charm" => Some(theme),
+            _ => None,
+        }
+    }
+
+    fn options(&self) -> eyre::Result<Options> {
+        let check = |key: &str, result: Result<f32, String>| {
+            result.map_err(|err| eyre::eyre!("{key}: {err}"))
+        };
+        let number = |key: &str, value: Option<f32>, valid: fn(f32) -> Result<f32, String>| {
+            value.map(|value| check(key, valid(value))).transpose()
+        };
+        let border = self.border.as_ref();
+        let shadow = self.shadow.as_ref();
+        let font = self.font.as_ref();
+        Ok(Options {
+            window: self.window,
+            padding: sides("padding", self.padding.as_ref())?,
+            margin: sides("margin", self.margin.as_ref())?,
+            background: color("background", self.background.as_deref(), options::parse_rgb)?,
+            width: number("width", self.width, options::length)?,
+            height: number("height", self.height, options::length)?,
+            border_radius: number(
+                "border.radius",
+                border.and_then(|b| b.radius),
+                options::length,
+            )?,
+            border_width: number(
+                "border.width",
+                border.and_then(|b| b.width),
+                options::length,
+            )?,
+            border_color: color(
+                "border.color",
+                border.and_then(|b| b.color.as_deref()),
+                options::parse_rgb,
+            )?,
+            shadow_blur: number("shadow.blur", shadow.and_then(|s| s.blur), options::blur)?,
+            shadow_x: number("shadow.x", shadow.and_then(|s| s.x), options::offset)?,
+            shadow_y: number("shadow.y", shadow.and_then(|s| s.y), options::offset)?,
+            shadow_color: color(
+                "shadow.color",
+                shadow.and_then(|s| s.color.as_deref()),
+                options::parse_rgba,
+            )?,
+            typeface: font.and_then(RawFont::typeface),
+            font_size: number("font.size", font.and_then(|f| f.size), options::font_size)?,
+            line_height: number("line_height", self.line_height, options::line_height)?,
+        })
+    }
+}
+
+impl RawFont {
+    /// The file or files, which win over the family as in freeze, or else the family; an empty
+    /// string, as freeze saves an unset one, sets neither.
+    fn typeface(&self) -> Option<Typeface> {
+        let files = match &self.file {
+            Some(RawFiles::One(file)) => vec![file.clone()],
+            Some(RawFiles::List(files)) => files.clone(),
+            None => Vec::new(),
+        };
+        let files: Vec<PathBuf> = files
+            .into_iter()
+            .filter(|file| !file.as_os_str().is_empty())
+            .collect();
+        if !files.is_empty() {
+            return Some(Typeface::Files(files));
+        }
+        self.family
+            .as_ref()
+            .filter(|family| !family.is_empty())
+            .map(|family| Typeface::Family(family.clone()))
+    }
+}
+
+fn sides(key: &str, value: Option<&RawSides>) -> eyre::Result<Option<crate::render::Sides>> {
+    let parsed = match value {
+        None => return Ok(None),
+        Some(RawSides::One(length)) => options::sides(&[*length]),
+        Some(RawSides::List(lengths)) => options::sides(lengths),
+        Some(RawSides::Text(text)) => options::parse_sides(text),
+    };
+    parsed.map(Some).map_err(|err| eyre::eyre!("{key}: {err}"))
+}
+
+/// The color `value` gives, where an empty string, as freeze saves an unset one, gives none.
+fn color<T>(
+    key: &str,
+    value: Option<&str>,
+    parse: fn(&str) -> Result<T, String>,
+) -> eyre::Result<Option<T>> {
+    value
+        .filter(|value| !value.is_empty())
+        .map(|value| parse(value).map_err(|err| eyre::eyre!("{key}: {err}")))
+        .transpose()
+}

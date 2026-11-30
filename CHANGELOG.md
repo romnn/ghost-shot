@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Config files in freeze's JSON with `-c`, the presets `base` and `full`, `user` for
+  `~/.config/ghostshot/user.json`, and `variants` that override options per theme variant.
+  `--window=false` turns off a config's window.
 - Terminal themes with `--theme`: Ghostty's collection, built in under its names, or a Ghostty
   theme file; repeated as `dark=… --theme light=…`, one run writes `shot.png` and `shot-light.png`.
 - Build in Geist Mono, the new default, JetBrains Mono NL, IBM Plex Mono and Source Code Pro, chosen

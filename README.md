@@ -4,7 +4,8 @@
 
 <p align="center">
     <a href="#status">Status</a> · <a href="#install">Install</a> ·
-    <a href="#example">Example</a> · <a href="#themes">Themes</a> · <a href="#fonts">Fonts</a> ·
+    <a href="#example">Example</a> · <a href="#themes">Themes</a> · <a href="#config">Config</a> ·
+    <a href="#fonts">Fonts</a> ·
     <a href="#compared-to-freeze">Compared to freeze</a>
 </p>
 
@@ -55,15 +56,13 @@ same input always gives the same bytes.
 > [!WARNING]
 > ghostshot has no release yet, and its command line may still change.
 
-Works today: ANSI files and standard input to PNG, in freeze's window, with built-in fonts and
-terminal themes. Planned, in order:
+Works today: ANSI files and standard input to PNG, in freeze's window, with built-in fonts,
+terminal themes and freeze's config files. Planned, in order:
 
-1. [Config files and presets](https://github.com/romnn/ghostshot/issues/2) with freeze's JSON keys,
-   and options per theme variant.
-2. [Run a command in a PTY](https://github.com/romnn/ghostshot/issues/3), driven by a scenario of
+1. [Run a command in a PTY](https://github.com/romnn/ghostshot/issues/3), driven by a scenario of
    waits, keys and shots.
-3. [SVG output](https://github.com/romnn/ghostshot/issues/4).
-4. [Prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
+2. [SVG output](https://github.com/romnn/ghostshot/issues/4).
+3. [Prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
 
 [DESIGN.md](DESIGN.md) has the requirements, the command line and the decisions behind them.
 
@@ -130,12 +129,13 @@ Arguments:
 
 Options:
   -o, --output <OUTPUT>                 Where to write the PNG [default: ghostshot.png]
+  -c, --config <CONFIG>                 A config: the preset `base` or `full`, `user`, or a file
       --size <COLSxROWS>                The terminal's size in cells, such as `80x24`
       --theme <[VARIANT=]THEME>         A theme from Ghostty's collection or a theme file
   -b, --background <BACKGROUND>         The terminal's background and the window's color
   -m, --margin <MARGIN>                 Transparent space around the window in points [default: 0]
   -p, --padding <PADDING>               Space between the window's edge and the text [default: 20]
-      --window                          Draws macOS-style window controls
+      --window[=<BOOL>]                 Draws macOS-style window controls
   -W, --width <WIDTH>                   The image's width in points, margin included
   -H, --height <HEIGHT>                 The image's height in points, margin included
   -r, --border.radius <BORDER_RADIUS>   The window's corner radius in points [default: 0]
@@ -183,6 +183,31 @@ variant added, `styles-light.png`, ready for a `<picture>` with the first as its
 
 Ghostty's themes set the 16 base colors. A theme file can set any of the 256, such as
 `palette = 240=#d0d7de` for a lighter gray in a light image. Truecolor stays as recorded.
+
+## Config
+
+`-c` reads freeze's JSON, from a file or one of the presets `base` and `full`, or `user` for
+`$XDG_CONFIG_HOME/ghostshot/user.json` (`~/.config` by default). Flags win over it, one option at a time. A `variants` object sets
+options for one theme variant's image:
+
+```json
+{
+    "theme": { "dark": "GitHub Dark High Contrast", "light": "Catppuccin Latte" },
+    "window": true,
+    "border": { "radius": 8 },
+    "shadow": { "blur": 20, "color": "#00000066" },
+    "variants": { "light": { "shadow": { "color": "#0000001f" } } }
+}
+```
+
+```bash
+# Writes screen.png and screen-light.png
+ghostshot screen.ansi -c docs.json -o screen.png
+```
+
+freeze's configs load with their keys for code, such as `language`, ignored. Their `theme` names a
+syntax theme: freeze's default `charm` is ignored too, and any other one needs replacing with a
+terminal theme. Without `-c`, no config is read.
 
 ## Fonts
 

@@ -2,8 +2,10 @@
 //! terminal, and the screen is drawn in freeze's window with pinned fonts.
 
 mod cli;
+mod config;
 mod font;
 mod grid;
+mod options;
 mod render;
 mod size;
 mod sprite;
@@ -20,6 +22,7 @@ use color_eyre::eyre::{self, WrapErr as _};
 use crate::cli::{Cli, Size};
 use crate::font::{FontOptions, Fonts};
 use crate::grid::{Grid, Rgb};
+use crate::options::Settings;
 use crate::terminal::{Colors, Setup, Terminal};
 
 /// Ghostty's default colors, which a theme replaces.
@@ -56,39 +59,80 @@ fn main() -> ExitCode {
 fn screenshots(cli: &Cli) -> eyre::Result<()> {
     // Parsing a color freezes the decoder libghostty-vt uses, so it is installed first.
     terminal::install_png_decoder()?;
+    let config = cli
+        .config
+        .as_deref()
+        .map(config::load)
+        .transpose()?
+        .unwrap_or_default();
+    // Themes on the command line replace the config's.
+    let themes = if cli.themes.is_empty() {
+        &config.themes
+    } else {
+        &cli.themes
+    };
+    let given = cli.options();
     let defaults = Colors {
         foreground: DEFAULT_FOREGROUND,
         background: DEFAULT_BACKGROUND,
         palette: [None; 256],
     };
-    // Themes are checked before the input is read, which from a terminal waits for its end.
-    let mut shots = Vec::new();
-    for shot in cli.shots()? {
+    // Every image's options and theme are settled before the input is read, which from a terminal
+    // waits for its end.
+    let shots = cli::shots(themes, &cli.output)?;
+    let mut images = Vec::with_capacity(shots.len());
+    for shot in &shots {
+        let mut settings = Settings::new(cli.scale);
+        settings.apply(&config.options);
+        let variant = shot.variant.and_then(|variant| {
+            config
+                .variants
+                .iter()
+                .find(|(name, _)| name.eq_ignore_ascii_case(variant))
+        });
+        if let Some((_, options)) = variant {
+            settings.apply(options);
+        }
+        settings.apply(&given);
         let mut colors = match shot.theme {
             Some(theme) => theme::load(theme, &defaults)?,
             None => defaults,
         };
-        if let Some(background) = cli.background {
+        if let Some(background) = settings.background {
             colors.background = background;
         }
-        shots.push((shot.output, colors));
+        images.push((&shot.output, settings, colors));
     }
+    // A variant the command line's themes leave out stays unused, but one that no theme names at
+    // all is a misspelling.
+    for (name, _) in &config.variants {
+        let named = config
+            .themes
+            .iter()
+            .chain(&cli.themes)
+            .filter_map(|choice| choice.variant.as_deref())
+            .any(|variant| variant.eq_ignore_ascii_case(name));
+        if !named {
+            eyre::bail!("the config's variants.{name} is not the name of a theme variant");
+        }
+    }
+
     let output = read(&cli.input)?;
-    let fonts = Fonts::load(&FontOptions {
-        typeface: cli.typeface(),
-        fallbacks: &cli.font_fallbacks,
-        size: cli.font_size * cli.scale,
-    })?;
-    let metrics = fonts.metrics(cli.line_height)?;
-    let mut images = Vec::with_capacity(shots.len());
-    for (path, colors) in shots {
+    let mut pngs = Vec::with_capacity(images.len());
+    for (path, settings, colors) in images {
+        let fonts = Fonts::load(&FontOptions {
+            typeface: &settings.typeface,
+            fallbacks: &cli.font_fallbacks,
+            size: settings.font_size * cli.scale,
+        })?;
+        let metrics = fonts.metrics(settings.line_height)?;
         let setup = Setup {
             cell_width: metrics.cell_width,
             cell_height: metrics.cell_height,
             colors,
         };
         let grid = replay(&output, cli.size, &setup)?;
-        let rendered = render::render(&grid, &fonts, metrics, &cli.frame())?;
+        let rendered = render::render(&grid, &fonts, metrics, &settings.frame)?;
         if !rendered.missing.is_empty() && !cli.allow_missing_glyphs {
             eyre::bail!(
                 "no font has a glyph for {:?}; add a font that has with --font.fallback, or draw \
@@ -96,10 +140,10 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
                 rendered.missing
             );
         }
-        images.push((path, rendered.png));
+        pngs.push((path, rendered.png));
     }
-    for (path, png) in images {
-        std::fs::write(&path, png)
+    for (path, png) in pngs {
+        std::fs::write(path, png)
             .wrap_err_with(|| format!("failed to write {}", path.display()))?;
     }
     Ok(())
