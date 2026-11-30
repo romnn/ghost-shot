@@ -210,6 +210,11 @@ impl Layout {
         })
     }
 
+    /// Whether any of the screen shows, which it does not when the window crops it to nothing.
+    fn screen_shows(&self) -> bool {
+        self.screen_width > 0 && self.screen_height > 0
+    }
+
     /// The window's outline.
     fn outline(&self) -> eyre::Result<tiny_skia::Path> {
         self.window.rounded(self.radius)
@@ -318,8 +323,9 @@ fn draw_window(
         fill_path(&mut contents, &circle, control.color);
     }
     let mut missing = Vec::new();
-    // A screen cropped to nothing has no pixels to draw.
-    if let Some(mut screen) = Pixmap::new(layout.screen_width, layout.screen_height) {
+    if layout.screen_shows() {
+        let mut screen = Pixmap::new(layout.screen_width, layout.screen_height)
+            .ok_or_eyre("the screen has no pixels")?;
         missing = screen::draw(&mut screen, grid, fonts, metrics)?;
         let inside = inside
             .map(|inside| mask(width, height, &inside))

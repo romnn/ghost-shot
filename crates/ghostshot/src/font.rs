@@ -302,6 +302,8 @@ pub struct Glyph {
     pub top: i32,
     pub width: u32,
     pub pixels: Pixels,
+    /// Whether the pixels fill the glyph's outline, rather than come from a bitmap in the font.
+    pub outline: bool,
 }
 
 /// The most pixels one glyph's raster may have, such as 2048 by 2048.
@@ -506,6 +508,7 @@ impl<'a> Typesetter<'a> {
             left: placement.left,
             top: placement.top,
             width: placement.width,
+            outline: matches!(image.source, Source::Outline),
             pixels: match image.content {
                 Content::Color => {
                     let mut rgba = image.data;

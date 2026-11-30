@@ -1,12 +1,11 @@
 //! Writes the layout as SVG: the same shapes the PNG draws, as vectors.
 //!
-//! Each glyph is one outline in `<defs>`, each line-art character and each kitty image one
-//! definition too, and every cell that shows one refers to it. Color glyphs, which have no single
-//! outline, are embedded as the PNG the raster path draws.
+//! Each glyph outline, line-art character and kitty image is defined once and referred to by every
+//! cell that shows it. Glyphs the PNG draws from a bitmap in the font, such as color emoji, are
+//! embedded as those pixels.
 
 use std::collections::HashMap;
 use std::fmt;
-use std::rc::Rc;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -16,7 +15,7 @@ use swash::zeno::Command;
 use tiny_skia::{ColorU8, PathBuilder, PathSegment, Pixmap, PixmapRef};
 
 use super::screen::{self, Paint, PixelRect, Surface, wave};
-use super::{Layout, Rect, Rendered, controls};
+use super::{Layout, Rect, Rendered, controls, shadow};
 use crate::font::{Fonts, GlyphKey, Metrics, Pixels, PlacedGlyph, Typesetter, float};
 use crate::grid::{Grid, Image, Placement, Rgb};
 use crate::sprite::{Shape, Sprite};
@@ -42,28 +41,35 @@ pub fn render(
         r#"<clipPath id="window"><path d="{outline}"/></clipPath>"#
     );
     if let Some(shadow) = &layout.shadow {
-        // The filter reaches past the image, so the blur near its edge takes in the whole shape.
-        let reach = 3.0 * shadow.sigma + float(shadow.x).abs().max(float(shadow.y).abs());
-        write!(
-            svg.defs,
-            r#"<filter id="shadow" filterUnits="userSpaceOnUse" x="{start}" y="{start}" width="{w}" height="{h}"><feGaussianBlur stdDeviation="{sigma}"/></filter>"#,
-            start = num(-reach),
-            w = num(float(width) + 2.0 * reach),
-            h = num(float(height) + 2.0 * reach),
-            sigma = num(shadow.sigma),
+        let color = Rgb {
+            r: shadow.color.r,
+            g: shadow.color.g,
+            b: shadow.color.b,
+        };
+        let shape = format!(
+            r#"<path d="{outline}" transform="translate({} {})" fill="{}"{}/>"#,
+            shadow.x,
+            shadow.y,
+            hex(color),
+            opacity("fill-opacity", shadow.color.a),
         );
-        write!(
-            svg.body,
-            r#"<g filter="url(#shadow)"><path d="{outline}" transform="translate({x} {y})" fill="{color}"{opacity}/></g>"#,
-            x = shadow.x,
-            y = shadow.y,
-            color = hex(Rgb {
-                r: shadow.color.r,
-                g: shadow.color.g,
-                b: shadow.color.b,
-            }),
-            opacity = opacity("fill-opacity", shadow.color.a),
-        );
+        // A blur too small for the PNG's to change anything leaves the shadow's edge hard there.
+        if shadow::blurs(shadow.sigma) {
+            // The region reaches as far past the image as the blur does, so the part of the shape
+            // beyond the image's edge still blurs into it.
+            let reach = 3.0 * shadow.sigma;
+            write!(
+                svg.defs,
+                r#"<filter id="shadow" filterUnits="userSpaceOnUse" x="{start}" y="{start}" width="{w}" height="{h}"><feGaussianBlur stdDeviation="{sigma}"/></filter>"#,
+                start = num(-reach),
+                w = num(float(width) + 2.0 * reach),
+                h = num(float(height) + 2.0 * reach),
+                sigma = num(shadow.sigma),
+            );
+            write!(svg.body, r#"<g filter="url(#shadow)">{shape}</g>"#);
+        } else {
+            write!(svg.body, "{shape}");
+        }
     }
 
     write!(svg.body, r#"<g clip-path="url(#window)">"#);
@@ -96,28 +102,32 @@ pub fn render(
         );
     }
 
-    // A nested viewport crops the screen to the window less its padding, as the PNG does.
-    if inside.is_some() {
-        write!(svg.body, r#"<g clip-path="url(#inside)">"#);
-    }
-    write!(
-        svg.body,
-        r#"<svg x="{}" y="{}" width="{}" height="{}" overflow="hidden">"#,
-        window.x + layout.padding.left,
-        window.y + layout.padding.top,
-        layout.screen_width,
-        layout.screen_height,
-    );
-    let missing = screen::draw(&mut svg, grid, fonts, metrics)?;
-    write!(svg.body, "</svg>");
-    if inside.is_some() {
-        write!(svg.body, "</g>");
+    let mut missing = Vec::new();
+    if layout.screen_shows() {
+        // A nested viewport crops the screen to the window less its padding, as the PNG does.
+        if inside.is_some() {
+            write!(svg.body, r#"<g clip-path="url(#inside)">"#);
+        }
+        write!(
+            svg.body,
+            r#"<svg x="{}" y="{}" width="{}" height="{}" overflow="hidden">"#,
+            window.x + layout.padding.left,
+            window.y + layout.padding.top,
+            layout.screen_width,
+            layout.screen_height,
+        );
+        missing = screen::draw(&mut svg, grid, fonts, metrics)?;
+        write!(svg.body, "</svg>");
+        if inside.is_some() {
+            write!(svg.body, "</g>");
+        }
     }
     write!(svg.body, "</g>");
 
     let Svg { defs, body, .. } = svg;
+    // `xlink:href` rather than SVG 2's `href`, which older viewers such as Inkscape 1.1 ignore.
     let document = formatdoc! {r#"
-        <svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
         <defs>{defs}</defs>
         {body}
         </svg>
@@ -129,34 +139,29 @@ pub fn render(
 }
 
 /// The SVG's definitions and drawing, written as the screen is drawn.
+///
+/// Definitions are numbered in the order they are first used, so the same screen always gives the
+/// same document.
 #[derive(Default)]
 struct Svg {
     defs: String,
     body: String,
-    /// The definition of each glyph drawn so far, or `None` for one that shows nothing.
-    glyphs: HashMap<GlyphKey, Option<GlyphDef>>,
-    /// The definition of each line-art character drawn so far, by character and width.
-    sprites: HashMap<SpriteKey, String>,
-    /// The kitty images defined so far, each once however many placements show it.
-    images: Vec<ImageDef>,
+    /// The number of each glyph outline defined so far, or `None` for a glyph without one.
+    outlines: HashMap<GlyphKey, Option<usize>>,
+    /// The number of each color glyph defined so far.
+    color_glyphs: HashMap<GlyphKey, usize>,
+    /// The number of each line-art character defined so far.
+    sprites: HashMap<SpriteKey, usize>,
+    /// The number of each kitty image defined so far, by the image the grid shares between its
+    /// placements.
+    images: HashMap<*const Image, usize>,
 }
 
-#[derive(Debug, Clone)]
-struct GlyphDef {
-    id: String,
-    /// Whether the glyph takes the text's color, as an outline does, or brings its own.
-    tinted: bool,
-}
-
+/// A line-art character in a cell of a width, one or two columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct SpriteKey {
     ch: char,
     width: u32,
-}
-
-struct ImageDef {
-    image: Rc<Image>,
-    id: String,
 }
 
 impl Surface for Svg {
@@ -189,38 +194,31 @@ impl Surface for Svg {
     }
 
     fn image(&mut self, placement: &Placement) {
-        let id = if let Some(defined) = self
+        let image = &placement.image;
+        let next = self.images.len();
+        let number = *self
             .images
-            .iter()
-            .find(|defined| Rc::ptr_eq(&defined.image, &placement.image))
-        {
-            defined.id.clone()
-        } else {
-            let image = &placement.image;
+            .entry(std::ptr::from_ref(&**image))
+            .or_insert(next);
+        if number == next {
             let Some(png) = PixmapRef::from_bytes(&image.rgba, image.width, image.height)
                 .and_then(|pixmap| pixmap.encode_png().ok())
             else {
                 return;
             };
-            let id = format!("i{}", self.images.len());
             write!(
                 self.defs,
-                r#"<image id="{id}" width="{}" height="{}" preserveAspectRatio="none" href="{}"/>"#,
-                image.width,
-                image.height,
-                data_uri(&png),
+                r#"<image id="i{number}" width="{}" height="{}" preserveAspectRatio="none" xlink:href=""#,
+                image.width, image.height,
             );
-            self.images.push(ImageDef {
-                image: Rc::clone(image),
-                id: id.clone(),
-            });
-            id
-        };
+            push_data_uri(&mut self.defs, &png);
+            write!(self.defs, r#""/>"#);
+        }
         // The viewport shows the placement's source rectangle of the image, scaled to fill it.
         let source = placement.source;
         write!(
             self.body,
-            r##"<svg x="{}" y="{}" width="{}" height="{}" viewBox="{} {} {} {}" preserveAspectRatio="none"><use href="#{id}"/></svg>"##,
+            r##"<svg x="{}" y="{}" width="{}" height="{}" viewBox="{} {} {} {}" preserveAspectRatio="none"><use xlink:href="#i{number}"/></svg>"##,
             placement.x,
             placement.y,
             placement.width,
@@ -237,11 +235,15 @@ impl Surface for Svg {
             ch,
             width: sprite.width,
         };
-        let id = if let Some(id) = self.sprites.get(&key) {
-            id.clone()
-        } else {
-            let id = format!("s{}", self.sprites.len());
-            write!(self.defs, r#"<g id="{id}">"#);
+        let next = self.sprites.len();
+        let number = *self.sprites.entry(key).or_insert(next);
+        if number == next {
+            // A symbol clips what it draws to its viewport, the cell, as the PNG's sprite does.
+            write!(
+                self.defs,
+                r#"<symbol id="s{number}" viewBox="0 0 {} {}">"#,
+                sprite.width, sprite.height
+            );
             for shape in &sprite.shapes {
                 match shape {
                     &Shape::Rect {
@@ -262,13 +264,13 @@ impl Surface for Svg {
                     }
                 }
             }
-            write!(self.defs, "</g>");
-            self.sprites.insert(key, id.clone());
-            id
-        };
+            write!(self.defs, "</symbol>");
+        }
         write!(
             self.body,
-            r##"<use href="#{id}" x="{x}" y="{y}" fill="{}"{}/>"##,
+            r##"<use xlink:href="#s{number}" x="{x}" y="{y}" width="{}" height="{}" fill="{}"{}/>"##,
+            sprite.width,
+            sprite.height,
             hex(paint.color),
             opacity("opacity", paint.opacity),
         );
@@ -282,73 +284,82 @@ impl Surface for Svg {
         y: i32,
         paint: Paint,
     ) -> eyre::Result<()> {
-        let key = placed.key();
-        let def = if let Some(def) = self.glyphs.get(&key) {
-            def.clone()
-        } else {
-            let def = self.define_glyph(typesetter, placed)?;
-            self.glyphs.insert(key, def.clone());
-            def
-        };
-        let Some(GlyphDef { id, tinted }) = def else {
+        // Rasterizing picks the source the PNG draws, and shows whether the glyph has any pixels.
+        let Some(glyph) = typesetter.glyph(placed)? else {
             return Ok(());
         };
-        let fill = if tinted {
-            format!(r#" fill="{}""#, hex(paint.color))
-        } else {
-            String::new()
+        let key = placed.key();
+        let id = match &glyph.pixels {
+            Pixels::Mask(_) if glyph.outline => {
+                let number = if let Some(&number) = self.outlines.get(&key) {
+                    number
+                } else {
+                    let path = typesetter
+                        .outline(placed)
+                        .and_then(|path| glyph_path(&path));
+                    let number = path.map(|path| {
+                        let number = self.outlines.len();
+                        write!(
+                            self.defs,
+                            r#"<path id="g{number}" d="{}"/>"#,
+                            path_data(&path)
+                        );
+                        number
+                    });
+                    self.outlines.insert(key, number);
+                    number
+                };
+                let Some(number) = number else {
+                    return Ok(());
+                };
+                format!("g{number}")
+            }
+            // A grayscale bitmap from the font takes the text's color, so it is embedded in it.
+            Pixels::Mask(alpha) => {
+                let Paint {
+                    color: Rgb { r, g, b },
+                    ..
+                } = paint;
+                let rgba: Vec<u8> = alpha.iter().flat_map(|&a| [r, g, b, a]).collect();
+                write!(
+                    self.body,
+                    r#"<image x="{}" y="{}" width="{}" height="{}"{} xlink:href=""#,
+                    x + glyph.left,
+                    y - glyph.top,
+                    glyph.width,
+                    glyph_height(glyph.width, alpha.len())?,
+                    opacity("opacity", paint.opacity),
+                );
+                push_data_uri(&mut self.body, &color_png(glyph.width, &rgba)?);
+                write!(self.body, r#""/>"#);
+                return Ok(());
+            }
+            Pixels::Color(rgba) => {
+                let next = self.color_glyphs.len();
+                let number = *self.color_glyphs.entry(key).or_insert(next);
+                if number == next {
+                    write!(
+                        self.defs,
+                        r#"<image id="c{number}" x="{}" y="{}" width="{}" height="{}" xlink:href=""#,
+                        glyph.left,
+                        -glyph.top,
+                        glyph.width,
+                        glyph_height(glyph.width, rgba.len() / 4)?,
+                    );
+                    push_data_uri(&mut self.defs, &color_png(glyph.width, rgba)?);
+                    write!(self.defs, r#""/>"#);
+                }
+                format!("c{number}")
+            }
         };
+        // A `fill` colors an outline and leaves an image as it is.
         write!(
             self.body,
-            r##"<use href="#{id}" x="{x}" y="{y}"{fill}{}/>"##,
+            r##"<use xlink:href="#{id}" x="{x}" y="{y}" fill="{}"{}/>"##,
+            hex(paint.color),
             opacity("opacity", paint.opacity),
         );
         Ok(())
-    }
-}
-
-impl Svg {
-    /// Defines a glyph as the PNG draws it: an outline, or the pixels of a color glyph, placed
-    /// relative to the pen on the baseline.
-    fn define_glyph(
-        &mut self,
-        typesetter: &mut Typesetter<'_>,
-        placed: PlacedGlyph,
-    ) -> eyre::Result<Option<GlyphDef>> {
-        // Rasterizing picks the source the PNG draws, and shows whether the glyph has any pixels.
-        let Some(glyph) = typesetter.glyph(placed)? else {
-            return Ok(None);
-        };
-        let id = format!("g{}", self.glyphs.len());
-        match &glyph.pixels {
-            Pixels::Mask(_) => {
-                let Some(outline) = typesetter
-                    .outline(placed)
-                    .and_then(|path| glyph_path(&path))
-                else {
-                    return Ok(None);
-                };
-                write!(
-                    self.defs,
-                    r#"<path id="{id}" d="{}"/>"#,
-                    path_data(&outline)
-                );
-                Ok(Some(GlyphDef { id, tinted: true }))
-            }
-            Pixels::Color(rgba) => {
-                let height = u32::try_from(rgba.len() / 4)? / glyph.width.max(1);
-                let png = color_png(glyph.width, height, rgba)?;
-                write!(
-                    self.defs,
-                    r#"<image id="{id}" x="{}" y="{}" width="{}" height="{height}" href="{}"/>"#,
-                    glyph.left,
-                    -glyph.top,
-                    glyph.width,
-                    data_uri(&png),
-                );
-                Ok(Some(GlyphDef { id, tinted: false }))
-            }
-        }
     }
 }
 
@@ -400,8 +411,14 @@ fn path_data(path: &tiny_skia::Path) -> String {
     data
 }
 
+/// The rows of a glyph's bitmap of `pixels` pixels, `width` per row.
+fn glyph_height(width: u32, pixels: usize) -> eyre::Result<u32> {
+    Ok(u32::try_from(pixels)? / width.max(1))
+}
+
 /// Unpremultiplied RGBA pixels, `width` per row, encoded as PNG.
-fn color_png(width: u32, height: u32, rgba: &[u8]) -> eyre::Result<Vec<u8>> {
+fn color_png(width: u32, rgba: &[u8]) -> eyre::Result<Vec<u8>> {
+    let height = glyph_height(width, rgba.len() / 4)?;
     let mut pixmap = Pixmap::new(width, height).ok_or_eyre("the glyph has no pixels")?;
     let (pixels, _) = rgba.as_chunks::<4>();
     for (pixel, &[r, g, b, a]) in pixmap.pixels_mut().iter_mut().zip(pixels) {
@@ -410,8 +427,10 @@ fn color_png(width: u32, height: u32, rgba: &[u8]) -> eyre::Result<Vec<u8>> {
     Ok(pixmap.encode_png()?)
 }
 
-fn data_uri(png: &[u8]) -> String {
-    format!("data:image/png;base64,{}", BASE64.encode(png))
+/// Appends `png` as a data URI.
+fn push_data_uri(text: &mut String, png: &[u8]) {
+    text.push_str("data:image/png;base64,");
+    BASE64.encode_string(png, text);
 }
 
 /// A rectangle filling `rect` with `color`.
@@ -437,12 +456,18 @@ fn opacity(name: &str, opacity: u8) -> String {
     if opacity == u8::MAX {
         return String::new();
     }
-    format!(r#" {name}="{}""#, num(f32::from(opacity) / 255.0))
+    // Four decimals tell every level apart, the faintest included.
+    format!(r#" {name}="{}""#, decimal(f32::from(opacity) / 255.0, 4))
 }
 
-/// A length to the hundredth of a pixel, with no trailing zeros.
+/// A length to the hundredth of a pixel.
 fn num(value: f32) -> String {
-    let text = format!("{value:.2}");
+    decimal(value, 2)
+}
+
+/// `value` with at most `places` decimals and no trailing zeros.
+fn decimal(value: f32, places: usize) -> String {
+    let text = format!("{value:.places$}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     match text {
         "-0" | "" => "0".to_owned(),
