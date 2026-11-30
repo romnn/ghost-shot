@@ -100,35 +100,6 @@ pub struct Grid {
 }
 
 impl Grid {
-    /// The number of columns up to the rightmost cell that draws anything: text, a background of
-    /// its own or a line.
-    pub fn used_columns(&self) -> usize {
-        self.rows
-            .iter()
-            .filter_map(|row| {
-                let col = row.iter().rposition(|cell| {
-                    !(cell.text.is_empty() || cell.text == " ")
-                        || cell.bg.is_some()
-                        || cell.underline != Underline::None
-                        || cell.strikethrough
-                        || cell.overline
-                })?;
-                // A wide cell keeps its spacer.
-                let span = if row.get(col)?.wide { 2 } else { 1 };
-                Some(col + span)
-            })
-            .max()
-            .unwrap_or(0)
-    }
-
-    /// Keeps only the first `cols` columns and `rows` rows.
-    pub fn truncate(&mut self, cols: usize, rows: usize) {
-        self.rows.truncate(rows);
-        for row in &mut self.rows {
-            row.truncate(cols);
-        }
-    }
-
     /// The number of columns.
     pub fn cols(&self) -> usize {
         self.rows.first().map_or(0, Vec::len)

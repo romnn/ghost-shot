@@ -184,12 +184,14 @@ fn parse_blur(value: &str) -> Result<f32, String> {
     parse_number(value, 0.0..=50.0)
 }
 
+/// A larger font rasterizes glyphs of more pixels than any screenshot needs.
 fn parse_font_size(value: &str) -> Result<f32, String> {
-    parse_positive(value, 1000.0)
+    parse_positive(value, 200.0)
 }
 
+/// A cell at least half the font size tall bounds a glyph's pixels by its cell's.
 fn parse_line_height(value: &str) -> Result<f32, String> {
-    parse_positive(value, 10.0)
+    parse_number(value, 0.5..=10.0)
 }
 
 fn parse_scale(value: &str) -> Result<f32, String> {

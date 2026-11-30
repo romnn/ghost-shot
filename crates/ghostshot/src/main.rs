@@ -5,10 +5,11 @@ mod cli;
 mod font;
 mod grid;
 mod render;
+mod size;
 mod sprite;
 mod terminal;
 
-use std::io::Read as _;
+use std::io::Read;
 use std::path::Path;
 use std::process::ExitCode;
 
@@ -16,7 +17,7 @@ use clap::Parser as _;
 use color_eyre::eyre::{self, WrapErr as _};
 
 use crate::cli::{Cli, Size};
-use crate::font::{FontOptions, Fonts, Metrics};
+use crate::font::{FontOptions, Fonts};
 use crate::grid::{Grid, Rgb};
 use crate::terminal::{Setup, Terminal};
 
@@ -32,12 +33,12 @@ const DEFAULT_BACKGROUND: Rgb = Rgb {
     b: 0x34,
 };
 
-/// The most cells a terminal of a guessed size may have, whatever the font size; a thousand
-/// columns by a thousand lines.
-const MAX_GUESSED_CELLS: usize = 1_000_000;
+/// The most pixels an image, a screen or a kitty image may have, about 5800 by 5800, which keeps
+/// the few buffers of that size alive at once within a gigabyte.
+const MAX_PIXELS: u64 = 1 << 25;
 
-/// The columns a tab moves the cursor at most.
-const TAB_WIDTH: usize = 8;
+/// The most bytes of output ghostshot reads.
+const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -65,11 +66,18 @@ fn screenshot(cli: &Cli) -> eyre::Result<Vec<u8>> {
         size: cli.font_size * cli.scale,
     })?;
     let metrics = fonts.metrics(cli.line_height)?;
-    let colors = Colors {
-        foreground: DEFAULT_FOREGROUND,
-        background: cli.background.unwrap_or(DEFAULT_BACKGROUND),
-    };
-    let grid = replay(&output, cli.size, metrics, colors)?;
+    let grid = replay(
+        &output,
+        cli.size,
+        Setup {
+            cols: 1,
+            rows: 1,
+            cell_width: metrics.cell_width,
+            cell_height: metrics.cell_height,
+            foreground: DEFAULT_FOREGROUND,
+            background: cli.background.unwrap_or(DEFAULT_BACKGROUND),
+        },
+    )?;
     let rendered = render::render(&grid, &fonts, metrics, &cli.frame())?;
     if !rendered.missing.is_empty() && !cli.allow_missing_glyphs {
         eyre::bail!(
@@ -81,147 +89,55 @@ fn screenshot(cli: &Cli) -> eyre::Result<Vec<u8>> {
     Ok(rendered.png)
 }
 
-/// Reads the bytes at `path`, or standard input when `path` is `-`.
+/// Reads the bytes at `path`, or standard input when `path` is `-`, at most
+/// [`MAX_INPUT_BYTES`].
 fn read(path: &Path) -> eyre::Result<Vec<u8>> {
-    if path == Path::new("-") {
-        let mut bytes = Vec::new();
-        std::io::stdin()
-            .read_to_end(&mut bytes)
-            .wrap_err("failed to read standard input")?;
-        Ok(bytes)
+    let source: Box<dyn Read> = if path == Path::new("-") {
+        Box::new(std::io::stdin())
     } else {
-        std::fs::read(path).wrap_err_with(|| format!("failed to read {}", path.display()))
+        let file = std::fs::File::open(path)
+            .wrap_err_with(|| format!("failed to read {}", path.display()))?;
+        Box::new(file)
+    };
+    let mut bytes = Vec::new();
+    // One byte more than allowed tells a file of exactly the limit from a longer one.
+    source
+        .take(MAX_INPUT_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .wrap_err_with(|| format!("failed to read {}", path.display()))?;
+    if u64::try_from(bytes.len())? > MAX_INPUT_BYTES {
+        eyre::bail!("the input is longer than {MAX_INPUT_BYTES} bytes");
     }
+    Ok(bytes)
 }
 
-/// The terminal's default colors.
-#[derive(Debug, Clone, Copy)]
-struct Colors {
-    foreground: Rgb,
-    background: Rgb,
-}
-
-/// Replays recorded output in a terminal of `size`, or of the size the output needs.
-///
-/// Without a size, the output must be lines of text: colors, styles and links, erased to the end
-/// of the line at most.
-/// Such output looks the same in any terminal its lines fit in, so the terminal gets a row per
-/// line and as many columns as the longest line can fill, and the screen is cropped to the columns
-/// it uses.
-/// Anything else, such as cursor motion or images, depends on the size it was recorded at.
-fn replay(
-    output: &[u8],
-    size: Option<Size>,
-    metrics: Metrics,
-    colors: Colors,
-) -> eyre::Result<Grid> {
+/// Replays recorded output in a terminal of `size`, or of the size [`size::guess`] finds for it,
+/// with the cell size and colors of `setup`.
+fn replay(output: &[u8], size: Option<Size>, setup: Setup) -> eyre::Result<Grid> {
+    if output.is_empty() {
+        eyre::bail!("the input is empty");
+    }
     // The line feed that ends the last line would scroll the first row off the screen.
     let output = output
         .strip_suffix(b"\r\n")
         .or_else(|| output.strip_suffix(b"\n"))
         .unwrap_or(output);
-    let screen = |cols: u16, rows: u16| -> eyre::Result<Grid> {
-        let pixels = u64::from(cols)
-            * u64::from(metrics.cell_width)
-            * u64::from(rows)
-            * u64::from(metrics.cell_height);
-        if pixels > render::MAX_PIXELS {
-            eyre::bail!("a screen of {cols}x{rows} cells is more pixels than ghostshot draws");
-        }
-        let mut terminal = Terminal::new(Setup {
-            cols,
-            rows,
-            cell_width: metrics.cell_width,
-            cell_height: metrics.cell_height,
-            foreground: colors.foreground,
-            background: colors.background,
-        })?;
-        terminal.write(output);
-        terminal.grid()
-    };
-    if let Some(Size { cols, rows }) = size {
-        return screen(cols, rows);
+    let Size { cols, rows } = size.map_or_else(|| size::guess(output, setup), Ok)?;
+    let pixels = u64::from(cols)
+        * u64::from(setup.cell_width)
+        * u64::from(rows)
+        * u64::from(setup.cell_height);
+    if pixels > MAX_PIXELS {
+        eyre::bail!("a screen of {cols}x{rows} cells is more pixels than ghostshot draws");
     }
-    if output.is_empty() {
-        eyre::bail!("the input is empty; give a screen size with --size to render a blank one");
+    let mut terminal = Terminal::new(Setup {
+        cols,
+        rows,
+        ..setup
+    })?;
+    terminal.write(output);
+    if terminal.resized()? {
+        eyre::bail!("the output changes the terminal's size, which a screenshot cannot follow");
     }
-
-    // A terminal draws a byte that is not UTF-8 as a replacement character, which the bound below
-    // would not count.
-    if std::str::from_utf8(output).is_err() {
-        eyre::bail!("the output is not UTF-8, so its width cannot be guessed; give it with --size");
-    }
-    let lines = output.split(|&byte| byte == b'\n');
-    let rows = lines.clone().count();
-    let bound = lines
-        .map(line_columns)
-        .try_fold(0, |widest, columns| Some(widest.max(columns?)))
-        .ok_or_else(|| {
-            eyre::eyre!(
-                "the output does more than write lines of text, such as moving the cursor or \
-                 showing images, so it only looks right at the size it was recorded at; give \
-                 that size with --size"
-            )
-        })?;
-    if bound.saturating_mul(rows) > MAX_GUESSED_CELLS {
-        eyre::bail!("the output is too large to guess its size; give it with --size");
-    }
-    let (Ok(cols), Ok(rows)) = (u16::try_from(bound), u16::try_from(rows)) else {
-        eyre::bail!("the output is larger than a terminal can be; give its size with --size");
-    };
-    let mut grid = screen(cols.max(1), rows)?;
-    grid.truncate(grid.used_columns(), usize::from(rows));
-    Ok(grid)
-}
-
-/// The most columns a line of text can fill, or `None` when it does more than write text.
-///
-/// A character fills at most two columns, and one when it takes one or two bytes, below U+0800,
-/// where no character is wide; a tab fills at most [`TAB_WIDTH`].
-/// A carriage return starts over at the first column, as progress output does.
-/// Colors and styles (SGR), erasing to the end of the line (EL) and strings such as links (OSC)
-/// fill none.
-/// Every other byte that is not text is refused, so nothing a terminal would execute slips
-/// through.
-fn line_columns(line: &[u8]) -> Option<usize> {
-    let mut widest = 0;
-    let mut columns = 0;
-    let mut bytes = line.iter().copied().peekable();
-    while let Some(byte) = bytes.next() {
-        match byte {
-            b'\t' => columns += TAB_WIDTH,
-            b'\r' => {
-                widest = widest.max(columns);
-                columns = 0;
-            }
-            // A backspace and a bell stay on the line, and the bytes after a character's first
-            // fill nothing; that first byte says how long the character is.
-            0x08 | 0x07 | 0x80..=0xbf => {}
-            0x1b => match bytes.next()? {
-                // SGR or EL: digits, `;` and `:` as parameters, then `m` or `K`.
-                b'[' => loop {
-                    match bytes.next()? {
-                        b'0'..=b';' => {}
-                        b'm' | b'K' => break,
-                        _ => return None,
-                    }
-                },
-                // An operating system command, such as a link: text up to BEL or ST, `ESC \`.
-                // Any other escape or control ends it early and starts something else.
-                b']' => loop {
-                    match bytes.next()? {
-                        0x07 => break,
-                        0x1b if bytes.next_if_eq(&b'\\').is_some() => break,
-                        0x00..=0x1f | 0x7f => return None,
-                        _ => {}
-                    }
-                },
-                _ => return None,
-            },
-            0x00..=0x1f | 0x7f => return None,
-            0xe0..=0xff => columns += 2,
-            _ => columns += 1,
-        }
-    }
-    Some(widest.max(columns))
+    terminal.grid()
 }

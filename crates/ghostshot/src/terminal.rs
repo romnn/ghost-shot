@@ -16,8 +16,8 @@ use libghostty_vt::{color, sys};
 
 use crate::grid::{Cell, Grid, Image, Layer, Placement, Rgb, Source, Underline};
 
-/// The most memory kitty images may take, which is Ghostty's default.
-const IMAGE_STORAGE_LIMIT: u64 = 320 * 1024 * 1024;
+/// The most memory kitty images may take: four bytes for each of the most pixels ghostshot draws.
+const IMAGE_STORAGE_LIMIT: u64 = 4 * crate::MAX_PIXELS;
 
 /// A terminal's size and default colors.
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +55,8 @@ impl Terminal {
         inner.resize(cols, rows, cell_width, cell_height)?;
         inner.set_kitty_image_storage_limit(Some(IMAGE_STORAGE_LIMIT))?;
         inner.set_default_mode(Mode::LINEFEED, true)?;
+        // A screenshot shows only the screen, so nothing scrolled off it needs keeping.
+        inner.set_scrollback_max_lines(Some(0))?;
         // The render state reports default colors only once both are set.
         inner.set_default_fg_color(Some(ghostty_rgb(foreground)))?;
         inner.set_default_bg_color(Some(ghostty_rgb(background)))?;
@@ -64,6 +66,21 @@ impl Terminal {
     /// Feeds a program's output to the terminal.
     pub fn write(&mut self, bytes: &[u8]) {
         self.inner.vt_write(bytes);
+    }
+
+    /// The cursor's column, counted from 0.
+    pub fn cursor_column(&self) -> eyre::Result<u16> {
+        Ok(self.inner.cursor_x()?)
+    }
+
+    /// Whether erasing now paints a background color of its own.
+    pub fn erases_in_color(&self) -> eyre::Result<bool> {
+        Ok(self.inner.cursor_style()?.bg_color != StyleColor::None)
+    }
+
+    /// Whether the output changed the terminal's size, as DECCOLM switches to 132 columns.
+    pub fn resized(&self) -> eyre::Result<bool> {
+        Ok(self.inner.cols()? != self.setup.cols || self.inner.rows()? != self.setup.rows)
     }
 
     /// Reads the visible screen, with every color resolved through the terminal's palette.
@@ -100,9 +117,15 @@ impl Terminal {
                 let Some(pixels) = stored.data()? else {
                     continue;
                 };
+                let (width, height) = (stored.width()?, stored.height()?);
+                if u64::from(width) * u64::from(height) > crate::MAX_PIXELS {
+                    eyre::bail!(
+                        "a kitty image of {width}x{height} pixels is larger than ghostshot draws"
+                    );
+                }
                 let image = Rc::new(Image {
-                    width: stored.width()?,
-                    height: stored.height()?,
+                    width,
+                    height,
                     rgba: to_rgba(stored.format()?, pixels),
                 });
                 images.insert(id, Rc::clone(&image));

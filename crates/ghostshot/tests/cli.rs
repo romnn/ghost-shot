@@ -72,16 +72,6 @@ fn golden(name: &str, args: &[&str]) -> eyre::Result<()> {
     Ok(())
 }
 
-/// The width and height a PNG's header gives.
-fn dimensions(png: &[u8]) -> eyre::Result<(u32, u32)> {
-    let header = png.get(16..24).ok_or_eyre("not a PNG")?;
-    let (width, height) = header.split_at(4);
-    Ok((
-        u32::from_be_bytes(width.try_into()?),
-        u32::from_be_bytes(height.try_into()?),
-    ))
-}
-
 /// A decoded PNG's RGBA pixels and its width.
 fn decode(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;
@@ -145,27 +135,56 @@ fn window() -> eyre::Result<()> {
     )
 }
 
-/// Without `--size`, the screen is as wide as the widest line and has a row per line.
+/// Without `--size`, lines of text get the size a terminal needs to show them without its right
+/// margin taking part, and render exactly as with that size given.
 #[googletest::test]
-fn guesses_the_size_from_the_lines() -> eyre::Result<()> {
-    let args = ["-", "--padding", "0", "--scale", "1"];
-    let (_, image) = ghostshot("guess", &args, b"ab\n\x1b[31mabcd\x1b[0m\n")?;
-    let image = image.ok_or_eyre("no image")?;
-    // At 14 points and one pixel per point, a cell is 8 by 17 pixels.
-    expect_that!(dimensions(&image)?, eq((4 * 8, 2 * 17)));
+fn guesses_the_size_lines_need() -> eyre::Result<()> {
+    for (name, output, size) in [
+        ("lines", "ab\n\x1b[31mabcd\x1b[0m\n", "4x2"),
+        // grep erases after each match, and an erase reaches the cell under the cursor.
+        ("grep", "a\x1b[01;31m\x1b[Kmatch\x1b[m\x1b[K rest\n", "11x1"),
+        ("erase", "AB\x1b[K\n", "3x1"),
+        // A backspace moves back from the cell after the last character.
+        ("overstrike", "abc\x08X\n", "4x1"),
+        ("progress", "10%\r50%\r100% done\n", "9x1"),
+        ("trailing-space", "x \n", "2x1"),
+        ("wide", "漢字\n", "4x1"),
+        ("tab", "a\tb\n", "9x1"),
+        (
+            "link",
+            "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x07\n",
+            "4x1",
+        ),
+        ("blank", "\n", "1x1"),
+    ] {
+        // No built-in font has CJK glyphs; the comparison only needs their cells.
+        let guess = ["-", "--allow-missing-glyphs"];
+        let (output_guessed, guessed) = ghostshot(name, &guess, output.as_bytes())?;
+        let sized = format!("{name}-sized");
+        let given = ["-", "--allow-missing-glyphs", "--size", size];
+        let (_, given) = ghostshot(&sized, &given, output.as_bytes())?;
+        expect_that!(
+            guessed,
+            some(anything()),
+            "{name}: {}",
+            String::from_utf8_lossy(&output_guessed.stderr)
+        );
+        expect_that!(
+            guessed == given,
+            eq(true),
+            "{name} guessed differs from {size}"
+        );
+    }
 
-    // Characters of several bytes count as the columns they may fill, not as their bytes.
-    let line = format!("{}\n", "─".repeat(334));
-    let (_, image) = ghostshot("long-line", &args, line.as_bytes())?;
-    expect_that!(
-        dimensions(&image.ok_or_eyre("no image")?)?,
-        eq((334 * 8, 17))
-    );
-
-    // Progress output that returns to the start of its line is as wide as its widest update.
-    let progress = b"10%\r50%\r100% done\n";
-    let (_, image) = ghostshot("progress", &args, progress)?;
-    expect_that!(dimensions(&image.ok_or_eyre("no image")?)?, eq((9 * 8, 17)));
+    // Characters of three bytes each fill one column.
+    let line = "─".repeat(334);
+    let (_, guessed) = ghostshot("long-line", &["-"], line.as_bytes())?;
+    let (_, given) = ghostshot(
+        "long-line-sized",
+        &["-", "--size", "334x1"],
+        line.as_bytes(),
+    )?;
+    expect_that!(guessed.is_some() && guessed == given, eq(true));
     Ok(())
 }
 
@@ -181,6 +200,10 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
         ("title", b"A\x1b]0;title\x1b[4CB\x07C\n"),
         // A byte that is not UTF-8 draws as a replacement character the guess would not count.
         ("malformed", b"A\x80B\n"),
+        // A shell prompt mark starts a fresh line.
+        ("prompt", b"X\x1b]133;A\x07Y\n"),
+        // An erase in a color paints to the right margin, wherever that was.
+        ("colored-erase", b"A\x1b[41m\x1b[K\n"),
         ("image", &image),
     ] {
         let (output, image) = ghostshot(name, &["-"], stdin)?;
@@ -195,15 +218,6 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
     // With a size, the cursor stops at the screen's edge as in any terminal.
     let (_, image) = ghostshot("motion-sized", &["-", "--size", "20x1"], b"A\x1b[100CB\n")?;
     expect_that!(image, some(anything()));
-    Ok(())
-}
-
-/// The guessed width keeps a line's trailing spaces when they draw an underline.
-#[googletest::test]
-fn keeps_decorated_trailing_spaces() -> eyre::Result<()> {
-    let args = ["-", "--padding", "0", "--scale", "1"];
-    let (_, image) = ghostshot("underlined", &args, b"ab\x1b[4m  \x1b[0m\n")?;
-    expect_that!(dimensions(&image.ok_or_eyre("no image")?)?, eq((4 * 8, 17)));
     Ok(())
 }
 

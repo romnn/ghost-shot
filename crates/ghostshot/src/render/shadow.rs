@@ -4,7 +4,8 @@ use tiny_skia::{FillRule, Mask, Pixmap, PremultipliedColorU8, Transform};
 
 use color_eyre::eyre::{self, OptionExt as _};
 
-use super::{MAX_PIXELS, Rgba};
+use super::Rgba;
+use crate::MAX_PIXELS;
 use crate::font::float;
 
 /// A drop shadow in pixels.

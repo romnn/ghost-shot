@@ -8,6 +8,7 @@ mod shadow;
 use color_eyre::eyre::{self, OptionExt as _};
 use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
 
+use crate::MAX_PIXELS;
 use crate::font::{Fonts, Metrics, float, round};
 use crate::grid::{Grid, Rgb};
 
@@ -89,10 +90,6 @@ const CONTROL_RADIUS: f32 = 5.5;
 const CONTROL_SPACING: f32 = 19.0;
 const CONTROL_TOP: f32 = 12.0;
 const CONTROL_PADDING: f32 = 15.0;
-
-/// The most pixels an image or a screen may have, about 5800 by 5800, which keeps the few buffers
-/// of that size alive at once within a gigabyte.
-pub const MAX_PIXELS: u64 = 1 << 25;
 
 /// A PNG of a screen and the grapheme clusters no font had glyphs for.
 pub struct Rendered {
