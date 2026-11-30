@@ -225,7 +225,10 @@ Consequences:
   skia-safe (a C++ build).
 - Glyph coverage is blended in 8-bit premultiplied integer arithmetic, not floats.
 - **SVG** draws the same layout: rects for backgrounds, each glyph once as a `<path>` in `<defs>`
-  referenced per cell, images as embedded PNG data URIs, the shadow as `feGaussianBlur`. Outlines
+  referenced per cell, images and color glyphs as embedded PNG data URIs, the shadow as
+  `feGaussianBlur`. One walk over the grid gives both formats the same shapes in the same order.
+  A viewer resamples a scaled image with its own filter, so a scaled kitty image's edges can differ
+  slightly from the PNG's. Outlines
   instead of `<text>` keep it self-contained and the same in every viewer, at the cost of
   selectable text.
 - **WebP** with `image-webp`'s lossless encoder.

@@ -83,6 +83,11 @@ fn scale(value: u32, factor: u32) -> u32 {
 /// Kovesi's "Fast Almost-Gaussian Filtering".
 ///
 /// Each width is odd, so a box is centered on its pixel.
+/// Whether a blur of `sigma` changes the shadow at all, which one under about a pixel does not.
+pub fn blurs(sigma: f32) -> bool {
+    !box_sizes(sigma).is_empty()
+}
+
 fn box_sizes(sigma: f32) -> Vec<usize> {
     if sigma <= 0.0 {
         return Vec::new();

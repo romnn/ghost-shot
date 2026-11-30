@@ -7,10 +7,69 @@ use tiny_skia::{FillRule, LineCap, Mask, PathBuilder, Stroke, Transform};
 
 use crate::font::float;
 
-/// A cell's coverage, row by row.
+/// The shapes that draw a line-art character in a cell, in the cell's pixels.
 pub struct Sprite {
     pub width: u32,
-    pub alpha: Vec<u8>,
+    pub height: u32,
+    pub shapes: Vec<Shape>,
+}
+
+/// A part of a sprite; where parts overlap, a pixel takes the most coverage any gives it.
+pub enum Shape {
+    /// The pixels from `(x0, y0)` up to `(x1, y1)`, covered by `coverage` out of 255.
+    Rect {
+        x0: u32,
+        y0: u32,
+        x1: u32,
+        y1: u32,
+        coverage: u8,
+    },
+    /// A filled outline, anti-aliased.
+    Path(tiny_skia::Path),
+}
+
+impl Sprite {
+    /// The cell's coverage, row by row.
+    pub fn coverage(&self) -> Vec<u8> {
+        let (Ok(width), Ok(height)) = (usize::try_from(self.width), usize::try_from(self.height))
+        else {
+            return Vec::new();
+        };
+        let mut alpha = vec![0; width * height];
+        for shape in &self.shapes {
+            match shape {
+                &Shape::Rect {
+                    x0,
+                    y0,
+                    x1,
+                    y1,
+                    coverage,
+                } => {
+                    for y in y0..y1 {
+                        for x in x0..x1 {
+                            let at = usize::try_from(y)
+                                .ok()
+                                .zip(usize::try_from(x).ok())
+                                .map(|(y, x)| y * width + x);
+                            if let Some(pixel) = at.and_then(|at| alpha.get_mut(at)) {
+                                *pixel = (*pixel).max(coverage);
+                            }
+                        }
+                    }
+                }
+                Shape::Path(path) => {
+                    let Some(mut mask) = Mask::new(self.width, self.height) else {
+                        continue;
+                    };
+                    mask.fill_path(path, FillRule::Winding, true, Transform::identity());
+                    for (pixel, &covered) in alpha.iter_mut().zip(mask.data()) {
+                        *pixel = (*pixel).max(covered);
+                    }
+                }
+            }
+        }
+        alpha
+    }
 }
 
 /// Draws `ch` in a cell of `width` by `height` pixels with light lines `thickness` pixels thick,
@@ -27,11 +86,15 @@ pub fn draw(ch: char, width: u32, height: u32, thickness: u32) -> Option<Sprite>
         width,
         height,
         thickness,
-        alpha: vec![0; usize::try_from(u64::from(width) * u64::from(height)).ok()?],
+        shapes: Vec::new(),
     };
     painter(&mut canvas, ch);
-    let Canvas { width, alpha, .. } = canvas;
-    Some(Sprite { width, alpha })
+    let Canvas { shapes, .. } = canvas;
+    Some(Sprite {
+        width,
+        height,
+        shapes,
+    })
 }
 
 /// The style of one of the four lines from a cell's edge to its center.
@@ -62,7 +125,7 @@ struct Canvas {
     width: u32,
     height: u32,
     thickness: u32,
-    alpha: Vec<u8>,
+    shapes: Vec<Shape>,
 }
 
 impl Canvas {
@@ -431,22 +494,14 @@ impl Canvas {
     /// Covers the pixels from `(x0, y0)` up to `(x1, y1)` with at least `value`.
     fn fill(&mut self, x0: u32, y0: u32, x1: u32, y1: u32, value: u8) {
         let (x1, y1) = (x1.min(self.width), y1.min(self.height));
-        let Ok(width) = usize::try_from(self.width) else {
-            return;
-        };
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let Ok(at) = usize::try_from(y).map(|y| y * width) else {
-                    continue;
-                };
-                let Some(pixel) = usize::try_from(x)
-                    .ok()
-                    .and_then(|x| self.alpha.get_mut(at + x))
-                else {
-                    continue;
-                };
-                *pixel = (*pixel).max(value);
-            }
+        if x0 < x1 && y0 < y1 {
+            self.shapes.push(Shape::Rect {
+                x0,
+                y0,
+                x1,
+                y1,
+                coverage: value,
+            });
         }
     }
 
@@ -462,13 +517,7 @@ impl Canvas {
     }
 
     fn fill_path(&mut self, path: &tiny_skia::Path) {
-        let Some(mut mask) = Mask::new(self.width, self.height) else {
-            return;
-        };
-        mask.fill_path(path, FillRule::Winding, true, Transform::identity());
-        for (pixel, &coverage) in self.alpha.iter_mut().zip(mask.data()) {
-            *pixel = (*pixel).max(coverage);
-        }
+        self.shapes.push(Shape::Path(path.clone()));
     }
 }
 

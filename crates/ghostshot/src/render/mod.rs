@@ -1,9 +1,12 @@
-//! Draws a [`Grid`] in freeze's window and encodes it as PNG.
+//! Draws a [`Grid`] in freeze's window, as PNG or SVG.
 //!
 //! Everything outside the window and its shadow stays exactly transparent, `(0, 0, 0, 0)`.
 
 mod screen;
 mod shadow;
+mod svg;
+
+use std::path::Path;
 
 use color_eyre::eyre::{self, OptionExt as _};
 use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Transform};
@@ -91,100 +94,184 @@ const CONTROL_SPACING: f32 = 19.0;
 const CONTROL_TOP: f32 = 12.0;
 const CONTROL_PADDING: f32 = 15.0;
 
-/// A PNG of a screen and the grapheme clusters no font had glyphs for.
+/// The image formats ghostshot writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Svg,
+}
+
+impl Format {
+    /// SVG for a path ending in `.svg`, in any case, and PNG for any other.
+    pub fn of(path: &Path) -> Self {
+        match path.extension() {
+            Some(extension) if extension.eq_ignore_ascii_case("svg") => Self::Svg,
+            _ => Self::Png,
+        }
+    }
+}
+
+/// An encoded image of a screen and the grapheme clusters no font had glyphs for.
 pub struct Rendered {
-    pub png: Vec<u8>,
+    pub bytes: Vec<u8>,
     pub missing: Vec<String>,
 }
 
-/// Renders `grid` in `frame` with `fonts`, whose cells measure `metrics`.
+/// Renders `grid` in `frame` with `fonts`, whose cells measure `metrics`, as `format`.
 pub fn render(
     grid: &Grid,
     fonts: &Fonts,
     metrics: Metrics,
     frame: &Frame,
+    format: Format,
 ) -> eyre::Result<Rendered> {
-    let px = |points: f32| u32::try_from(round(points * frame.scale)).unwrap_or(0);
-    let [margin, mut padding] = [frame.margin, frame.padding].map(|sides| PixelSides {
-        top: px(sides.top),
-        right: px(sides.right),
-        bottom: px(sides.bottom),
-        left: px(sides.left),
-    });
-    if frame.controls {
-        padding.top += px(CONTROL_PADDING);
+    let layout = Layout::new(grid, metrics, frame)?;
+    match format {
+        Format::Png => png(grid, fonts, metrics, &layout),
+        Format::Svg => svg::render(grid, fonts, metrics, &layout),
     }
+}
 
-    // Layout
-    let screen_width = u32::try_from(grid.cols())? * metrics.cell_width;
-    let screen_height = u32::try_from(grid.rows.len())? * metrics.cell_height;
-    let window_width = frame
-        .width
-        .map_or(padding.left + screen_width + padding.right, |width| {
-            px(width).saturating_sub(margin.left + margin.right)
-        });
-    let window_height = frame
-        .height
-        .map_or(padding.top + screen_height + padding.bottom, |height| {
-            px(height).saturating_sub(margin.top + margin.bottom)
-        });
-    let width = margin.left + window_width + margin.right;
-    let height = margin.top + window_height + margin.bottom;
-    if u64::from(width) * u64::from(height) > MAX_PIXELS {
-        eyre::bail!("the image would be {width} by {height} pixels, more than ghostshot draws");
-    }
-    let mut pixmap = Pixmap::new(width, height).ok_or_eyre("the image has no pixels")?;
+/// Where everything goes, in whole pixels, the same for every format.
+struct Layout {
+    /// The whole image's size.
+    width: u32,
+    height: u32,
+    window: Rect,
+    radius: u32,
+    border: u32,
+    border_color: Rgb,
+    padding: PixelSides,
+    /// The part of the screen the window shows.
+    screen_width: u32,
+    screen_height: u32,
+    shadow: Option<shadow::Shadow>,
+    /// The pixels per point, for the window controls, or `None` without them.
+    controls: Option<f32>,
+}
 
-    // Shadow
-    let radius = px(frame.border.radius);
-    let window = Rect {
-        x: margin.left,
-        y: margin.top,
-        width: window_width,
-        height: window_height,
-    };
-    let outline = window.rounded(radius)?;
-    let shadow = frame.shadow;
-    if shadow.blur > 0.0 || shadow.x != 0.0 || shadow.y != 0.0 {
-        shadow::draw(
-            &mut pixmap,
-            &outline,
-            &shadow::Shadow {
-                sigma: shadow.blur * frame.scale,
-                x: round(shadow.x * frame.scale),
-                y: round(shadow.y * frame.scale),
-                color: shadow.color,
+impl Layout {
+    fn new(grid: &Grid, metrics: Metrics, frame: &Frame) -> eyre::Result<Self> {
+        let px = |points: f32| u32::try_from(round(points * frame.scale)).unwrap_or(0);
+        let [margin, mut padding] = [frame.margin, frame.padding].map(|sides| PixelSides {
+            top: px(sides.top),
+            right: px(sides.right),
+            bottom: px(sides.bottom),
+            left: px(sides.left),
+        });
+        if frame.controls {
+            padding.top += px(CONTROL_PADDING);
+        }
+        let screen_width = u32::try_from(grid.cols())? * metrics.cell_width;
+        let screen_height = u32::try_from(grid.rows.len())? * metrics.cell_height;
+        let window_width = frame
+            .width
+            .map_or(padding.left + screen_width + padding.right, |width| {
+                px(width).saturating_sub(margin.left + margin.right)
+            });
+        let window_height = frame
+            .height
+            .map_or(padding.top + screen_height + padding.bottom, |height| {
+                px(height).saturating_sub(margin.top + margin.bottom)
+            });
+        let width = margin.left + window_width + margin.right;
+        let height = margin.top + window_height + margin.bottom;
+        if u64::from(width) * u64::from(height) > MAX_PIXELS {
+            eyre::bail!("the image would be {width} by {height} pixels, more than ghostshot draws");
+        }
+        let shadow = frame.shadow;
+        Ok(Self {
+            width,
+            height,
+            window: Rect {
+                x: margin.left,
+                y: margin.top,
+                width: window_width,
+                height: window_height,
             },
-        )?;
-    }
-
-    let contents = draw_window(
-        grid,
-        fonts,
-        metrics,
-        frame,
-        &WindowLayout {
-            width: window_width,
-            height: window_height,
+            radius: px(frame.border.radius),
+            border: px(frame.border.width),
+            border_color: frame.border.color,
+            padding,
             // The screen is cropped to the window less its padding.
             screen_width: screen_width
                 .min(window_width.saturating_sub(padding.left + padding.right)),
             screen_height: screen_height
                 .min(window_height.saturating_sub(padding.top + padding.bottom)),
-            padding,
-            radius,
-            border: px(frame.border.width),
-        },
-    )?;
+            shadow: (shadow.blur > 0.0 || shadow.x != 0.0 || shadow.y != 0.0).then(|| {
+                shadow::Shadow {
+                    sigma: shadow.blur * frame.scale,
+                    x: round(shadow.x * frame.scale),
+                    y: round(shadow.y * frame.scale),
+                    color: shadow.color,
+                }
+            }),
+            controls: frame.controls.then_some(frame.scale),
+        })
+    }
+
+    /// Whether any of the screen shows, which it does not when the window crops it to nothing.
+    fn screen_shows(&self) -> bool {
+        self.screen_width > 0 && self.screen_height > 0
+    }
+
+    /// The window's outline.
+    fn outline(&self) -> eyre::Result<tiny_skia::Path> {
+        self.window.rounded(self.radius)
+    }
+
+    /// The outline inside the window's border, for a window at `window`, or `None` without a
+    /// border.
+    fn inside(&self, window: Rect) -> eyre::Result<Option<tiny_skia::Path>> {
+        if self.border == 0 {
+            return Ok(None);
+        }
+        let inside = window
+            .inset(self.border)
+            .rounded(self.radius.saturating_sub(self.border))?;
+        Ok(Some(inside))
+    }
+}
+
+/// One of the window controls, in pixels from the window's top-left corner.
+struct Control {
+    x: f32,
+    y: f32,
+    radius: f32,
+    color: Rgb,
+}
+
+/// freeze's window controls, at `scale` pixels per point.
+fn controls(scale: f32) -> impl Iterator<Item = Control> {
+    CONTROL_COLORS
+        .into_iter()
+        .zip(1..)
+        .map(move |(color, index)| Control {
+            x: (float(index) * CONTROL_SPACING - CONTROL_RADIUS) * scale,
+            y: CONTROL_TOP * scale,
+            radius: CONTROL_RADIUS * scale,
+            color,
+        })
+}
+
+/// Draws the layout's image as PNG.
+fn png(grid: &Grid, fonts: &Fonts, metrics: Metrics, layout: &Layout) -> eyre::Result<Rendered> {
+    let mut pixmap =
+        Pixmap::new(layout.width, layout.height).ok_or_eyre("the image has no pixels")?;
+    let outline = layout.outline()?;
+    if let Some(shadow) = &layout.shadow {
+        shadow::draw(&mut pixmap, &outline, shadow)?;
+    }
+    let contents = draw_window(grid, fonts, metrics, layout)?;
 
     // The window's outline cuts its corners once, so an edge pixel is as opaque as it is covered.
     pixmap.draw_pixmap(
-        i32::try_from(window.x)?,
-        i32::try_from(window.y)?,
+        i32::try_from(layout.window.x)?,
+        i32::try_from(layout.window.y)?,
         contents.pixmap.as_ref(),
         &PixmapPaint::default(),
         Transform::identity(),
-        Some(&mask(width, height, &outline)?),
+        Some(&mask(layout.width, layout.height, &outline)?),
     );
     // The window's pixels are no longer needed while the PNG encoder copies the image.
     let Contents {
@@ -194,21 +281,9 @@ pub fn render(
     drop(window_pixels);
 
     Ok(Rendered {
-        png: pixmap.encode_png()?,
+        bytes: pixmap.encode_png()?,
         missing,
     })
-}
-
-/// The window's size and the lengths inside it, in pixels.
-struct WindowLayout {
-    width: u32,
-    height: u32,
-    /// The part of the screen the window shows.
-    screen_width: u32,
-    screen_height: u32,
-    padding: PixelSides,
-    radius: u32,
-    border: u32,
 }
 
 /// The window's opaque pixels and the grapheme clusters no font had glyphs for.
@@ -222,52 +297,43 @@ fn draw_window(
     grid: &Grid,
     fonts: &Fonts,
     metrics: Metrics,
-    frame: &Frame,
-    layout: &WindowLayout,
+    layout: &Layout,
 ) -> eyre::Result<Contents> {
-    let &WindowLayout {
-        width,
-        height,
-        screen_width,
-        screen_height,
-        padding,
-        radius,
-        border,
-    } = layout;
+    let Rect { width, height, .. } = layout.window;
     let mut contents = Pixmap::new(width, height).ok_or_eyre("the window has no pixels")?;
-    contents.fill(color(if border > 0 {
-        frame.border.color
+    contents.fill(color(if layout.border > 0 {
+        layout.border_color
     } else {
         grid.background
     }));
     // Inside a border, the screen's edge blends with the border it overlaps; without one, the
     // window's outline alone cuts it.
-    let inside = if border > 0 {
-        let inside = Rect {
-            x: 0,
-            y: 0,
-            width,
-            height,
-        }
-        .inset(border)
-        .rounded(radius.saturating_sub(border))?;
-        fill_path(&mut contents, &inside, grid.background);
-        Some(inside)
-    } else {
-        None
-    };
-    if frame.controls {
-        draw_controls(&mut contents, frame.scale)?;
+    let inside = layout.inside(Rect {
+        x: 0,
+        y: 0,
+        width,
+        height,
+    })?;
+    if let Some(inside) = &inside {
+        fill_path(&mut contents, inside, grid.background);
     }
-    let screen = screen::draw(grid, fonts, metrics, screen_width, screen_height)?;
-    if let Some(screen_pixmap) = screen.pixmap {
+    for control in layout.controls.into_iter().flat_map(controls) {
+        let circle = PathBuilder::from_circle(control.x, control.y, control.radius)
+            .ok_or_eyre("the window controls have no size")?;
+        fill_path(&mut contents, &circle, control.color);
+    }
+    let mut missing = Vec::new();
+    if layout.screen_shows() {
+        let mut screen = Pixmap::new(layout.screen_width, layout.screen_height)
+            .ok_or_eyre("the screen has no pixels")?;
+        missing = screen::draw(&mut screen, grid, fonts, metrics)?;
         let inside = inside
             .map(|inside| mask(width, height, &inside))
             .transpose()?;
         contents.draw_pixmap(
-            i32::try_from(padding.left)?,
-            i32::try_from(padding.top)?,
-            screen_pixmap.as_ref(),
+            i32::try_from(layout.padding.left)?,
+            i32::try_from(layout.padding.top)?,
+            screen.as_ref(),
             &PixmapPaint::default(),
             Transform::identity(),
             inside.as_ref(),
@@ -275,7 +341,7 @@ fn draw_window(
     }
     Ok(Contents {
         pixmap: contents,
-        missing: screen.missing,
+        missing,
     })
 }
 
@@ -353,18 +419,6 @@ impl Rect {
         path.close();
         path.finish().ok_or_eyre("the window has no pixels")
     }
-}
-
-/// Draws freeze's window controls at the window's top left.
-fn draw_controls(window: &mut Pixmap, scale: f32) -> eyre::Result<()> {
-    for (color, index) in CONTROL_COLORS.into_iter().zip(1..) {
-        let center_x = (float(index) * CONTROL_SPACING - CONTROL_RADIUS) * scale;
-        let center_y = CONTROL_TOP * scale;
-        let circle = PathBuilder::from_circle(center_x, center_y, CONTROL_RADIUS * scale)
-            .ok_or_eyre("the window controls have no size")?;
-        fill_path(window, &circle, color);
-    }
-    Ok(())
 }
 
 /// An anti-aliased mask of `path` in an area of `width` by `height` pixels.
