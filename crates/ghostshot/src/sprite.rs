@@ -16,25 +16,20 @@ pub struct Sprite {
 /// Draws `ch` in a cell of `width` by `height` pixels with light lines `thickness` pixels thick,
 /// or returns `None` when `ch` is not line art.
 pub fn draw(ch: char, width: u32, height: u32, thickness: u32) -> Option<Sprite> {
-    if !matches!(
-        ch,
-        '\u{2500}'..='\u{259F}' | '\u{2800}'..='\u{28FF}' | '\u{E0B0}'..='\u{E0B3}'
-    ) {
-        return None;
-    }
+    let painter: fn(&mut Canvas, char) = match ch {
+        '\u{2500}'..='\u{257F}' => Canvas::box_drawing,
+        '\u{2580}'..='\u{259F}' => Canvas::block,
+        '\u{2800}'..='\u{28FF}' => Canvas::braille,
+        '\u{E0B0}'..='\u{E0B3}' => Canvas::powerline,
+        _ => return None,
+    };
     let mut canvas = Canvas {
         width,
         height,
         thickness,
         alpha: vec![0; usize::try_from(u64::from(width) * u64::from(height)).ok()?],
     };
-    match ch {
-        '\u{2500}'..='\u{257F}' => canvas.box_drawing(ch)?,
-        '\u{2580}'..='\u{259F}' => canvas.block(ch),
-        '\u{2800}'..='\u{28FF}' => canvas.braille(ch),
-        '\u{E0B0}'..='\u{E0B3}' => canvas.powerline(ch),
-        _ => return None,
-    }
+    painter(&mut canvas, ch);
     let Canvas { width, alpha, .. } = canvas;
     Some(Sprite { width, alpha })
 }
@@ -71,7 +66,7 @@ struct Canvas {
 }
 
 impl Canvas {
-    fn box_drawing(&mut self, ch: char) -> Option<()> {
+    fn box_drawing(&mut self, ch: char) {
         let light = self.thickness;
         let heavy = 2 * light;
         match ch {
@@ -94,9 +89,12 @@ impl Canvas {
                 self.diagonal(true);
                 self.diagonal(false);
             }
-            _ => self.lines(lines(ch)?),
+            _ => {
+                if let Some(lines) = lines(ch) {
+                    self.lines(lines);
+                }
+            }
         }
-        Some(())
     }
 
     /// Draws lines from the edges to the center, joined the way Ghostty joins them.

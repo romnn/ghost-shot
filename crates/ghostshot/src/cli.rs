@@ -169,7 +169,7 @@ fn parse_size(value: &str) -> Result<Size, String> {
 const MAX_LENGTH: f32 = 10_000.0;
 
 /// The largest terminal size in cells.
-pub const MAX_CELLS: u16 = 4096;
+pub const MAX_CELLS: u16 = 1000;
 
 fn parse_length(value: &str) -> Result<f32, String> {
     parse_number(value, 0.0..=MAX_LENGTH)

@@ -117,6 +117,13 @@ fn replay(
         .or_else(|| output.strip_suffix(b"\n"))
         .unwrap_or(output);
     let screen = |cols: u16, rows: u16| -> eyre::Result<Grid> {
+        let pixels = u64::from(cols)
+            * u64::from(metrics.cell_width)
+            * u64::from(rows)
+            * u64::from(metrics.cell_height);
+        if pixels > render::MAX_PIXELS {
+            eyre::bail!("a screen of {cols}x{rows} cells is more pixels than ghostshot draws");
+        }
         let mut terminal = Terminal::new(Setup {
             cols,
             rows,
@@ -164,6 +171,8 @@ fn replay(
 /// and a tab fills at most [`TAB_WIDTH`].
 /// Colors and styles (SGR), erasing to the end of the line (EL) and strings such as links (OSC)
 /// fill none.
+/// Every other byte that is not text is refused, so nothing a terminal would execute slips
+/// through.
 fn line_columns(line: &[u8]) -> Option<usize> {
     let mut columns = 0;
     let mut bytes = line.iter().copied().peekable();
@@ -173,18 +182,21 @@ fn line_columns(line: &[u8]) -> Option<usize> {
             // A carriage return, a backspace and a bell stay on the line.
             b'\r' | 0x08 | 0x07 => {}
             0x1b => match bytes.next()? {
-                // A control sequence ends at its final byte, `@` to `~`.
-                b'[' => {
-                    let last = bytes.by_ref().find(|byte| (0x40..=0x7e).contains(byte))?;
-                    if !matches!(last, b'm' | b'K') {
-                        return None;
+                // SGR or EL: digits, `;` and `:` as parameters, then `m` or `K`.
+                b'[' => loop {
+                    match bytes.next()? {
+                        b'0'..=b';' => {}
+                        b'm' | b'K' => break,
+                        _ => return None,
                     }
-                }
-                // An operating system command, such as a link, ends at BEL or ST, `ESC \`.
+                },
+                // An operating system command, such as a link: text up to BEL or ST, `ESC \`.
+                // Any other escape or control ends it early and starts something else.
                 b']' => loop {
                     match bytes.next()? {
                         0x07 => break,
                         0x1b if bytes.next_if_eq(&b'\\').is_some() => break,
+                        0x00..=0x1f | 0x7f => return None,
                         _ => {}
                     }
                 },

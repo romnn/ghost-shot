@@ -165,14 +165,16 @@ impl Fonts {
 ///
 /// Each file goes to the face its own weight and style say it is.
 /// A missing face is drawn with the nearest one given: bold italic with italic, then bold, and
-/// bold or italic with regular, which is itself the first face given when no file is regular.
+/// bold or italic with regular, which is the first face given when no file is regular.
 fn family(files: &[PathBuf]) -> eyre::Result<Vec<Face>> {
     if files.len() > 4 {
         eyre::bail!("--font.file takes at most four faces: regular, bold, italic and bold italic");
     }
     let mut slots: [Option<Face>; 4] = [None, None, None, None];
+    let mut first = None;
     for path in files {
         let face = load(path)?;
+        first.get_or_insert_with(|| face.clone());
         let attributes = face.font().attributes();
         let bold = attributes.weight().0 >= 600;
         let italic = attributes.style() != swash::Style::Normal;
@@ -187,9 +189,7 @@ fn family(files: &[PathBuf]) -> eyre::Result<Vec<Face>> {
     }
     let [regular, bold, italic, bold_italic] = slots;
     let regular = regular
-        .or_else(|| bold.clone())
-        .or_else(|| italic.clone())
-        .or_else(|| bold_italic.clone())
+        .or(first)
         .ok_or_else(|| eyre::eyre!("--font.file needs a font file"))?;
     let bold_italic = bold_italic
         .or_else(|| italic.clone())

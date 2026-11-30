@@ -90,8 +90,9 @@ const CONTROL_SPACING: f32 = 19.0;
 const CONTROL_TOP: f32 = 12.0;
 const CONTROL_PADDING: f32 = 15.0;
 
-/// The most pixels an image may have, which bounds its memory to a gigabyte.
-const MAX_PIXELS: u64 = 1 << 28;
+/// The most pixels an image or a screen may have, about 5800 by 5800, which keeps the few buffers
+/// of that size alive at once within a gigabyte.
+pub const MAX_PIXELS: u64 = 1 << 25;
 
 /// A PNG of a screen and the grapheme clusters no font had glyphs for.
 pub struct Rendered {
@@ -160,10 +161,73 @@ pub fn render(
         );
     }
 
-    // Window: border, background, controls and screen, all opaque
-    let mut contents =
-        Pixmap::new(window_width, window_height).ok_or_eyre("the window has no pixels")?;
-    let border = px(frame.border.width);
+    let contents = draw_window(
+        grid,
+        fonts,
+        metrics,
+        frame,
+        &WindowLayout {
+            width: window_width,
+            height: window_height,
+            padding,
+            radius,
+            border: px(frame.border.width),
+        },
+    )?;
+
+    // The window's outline cuts its corners once, so an edge pixel is as opaque as it is covered.
+    pixmap.draw_pixmap(
+        i32::try_from(window.x)?,
+        i32::try_from(window.y)?,
+        contents.pixmap.as_ref(),
+        &PixmapPaint::default(),
+        Transform::identity(),
+        Some(&mask(width, height, &outline)?),
+    );
+    // The window's pixels are no longer needed while the PNG encoder copies the image.
+    let Contents {
+        pixmap: window_pixels,
+        missing,
+    } = contents;
+    drop(window_pixels);
+
+    Ok(Rendered {
+        png: pixmap.encode_png()?,
+        missing,
+    })
+}
+
+/// The window's size and the lengths inside it, in pixels.
+struct WindowLayout {
+    width: u32,
+    height: u32,
+    padding: PixelSides,
+    radius: u32,
+    border: u32,
+}
+
+/// The window's opaque pixels and the grapheme clusters no font had glyphs for.
+struct Contents {
+    pixmap: Pixmap,
+    missing: Vec<String>,
+}
+
+/// Draws the window's border, background, controls and screen, all opaque.
+fn draw_window(
+    grid: &Grid,
+    fonts: &Fonts,
+    metrics: Metrics,
+    frame: &Frame,
+    layout: &WindowLayout,
+) -> eyre::Result<Contents> {
+    let &WindowLayout {
+        width,
+        height,
+        padding,
+        radius,
+        border,
+    } = layout;
+    let mut contents = Pixmap::new(width, height).ok_or_eyre("the window has no pixels")?;
     contents.fill(color(if border > 0 {
         frame.border.color
     } else {
@@ -172,8 +236,8 @@ pub fn render(
     let inside = Rect {
         x: 0,
         y: 0,
-        width: window_width,
-        height: window_height,
+        width,
+        height,
     }
     .inset(border)
     .rounded(radius.saturating_sub(border))?;
@@ -184,33 +248,30 @@ pub fn render(
         draw_controls(&mut contents, frame.scale)?;
     }
     // The screen is cropped to the window less its padding and kept inside the border.
-    let visible_width = screen_width.min(window_width.saturating_sub(padding.left + padding.right));
-    let visible_height =
-        screen_height.min(window_height.saturating_sub(padding.top + padding.bottom));
+    let screen_width = u32::try_from(grid.cols())? * metrics.cell_width;
+    let screen_height = u32::try_from(grid.rows.len())? * metrics.cell_height;
+    let visible_width = screen_width.min(width.saturating_sub(padding.left + padding.right));
+    let visible_height = screen_height.min(height.saturating_sub(padding.top + padding.bottom));
     let screen = screen::draw(grid, fonts, metrics, visible_width, visible_height);
     if let Some(screen_pixmap) = screen.pixmap {
+        // Inside a border, the screen's edge blends with the border it overlaps; without one, the
+        // window's outline alone cuts it.
+        let inside = if border > 0 {
+            Some(mask(width, height, &inside)?)
+        } else {
+            None
+        };
         contents.draw_pixmap(
             i32::try_from(padding.left)?,
             i32::try_from(padding.top)?,
             screen_pixmap.as_ref(),
             &PixmapPaint::default(),
             Transform::identity(),
-            Some(&mask(window_width, window_height, &inside)?),
+            inside.as_ref(),
         );
     }
-
-    // The window's outline cuts its corners once, so an edge pixel is as opaque as it is covered.
-    pixmap.draw_pixmap(
-        i32::try_from(window.x)?,
-        i32::try_from(window.y)?,
-        contents.as_ref(),
-        &PixmapPaint::default(),
-        Transform::identity(),
-        Some(&mask(width, height, &outline)?),
-    );
-
-    Ok(Rendered {
-        png: pixmap.encode_png()?,
+    Ok(Contents {
+        pixmap: contents,
         missing: screen.missing,
     })
 }

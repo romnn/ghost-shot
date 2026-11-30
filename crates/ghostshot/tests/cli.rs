@@ -164,6 +164,8 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
     for (name, stdin) in [
         ("motion", b"A\x1b[100CB\n".as_slice()),
         ("margins", b"\x1b[10;20r\x1b[?6hA\n"),
+        // An escape ends the title early, and the cursor motion after it runs.
+        ("title", b"A\x1b]0;title\x1b[4CB\x07C\n"),
         ("image", &image),
     ] {
         let (output, image) = ghostshot(name, &["-"], stdin)?;
@@ -284,24 +286,36 @@ fn keeps_the_outside_transparent() -> eyre::Result<()> {
     ];
     let (_, image) = ghostshot("narrow", &args, b"hello\n")?;
     let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
+    // The right margin is 12 points, 24 pixels, wide; the middle control would reach into it.
     let margin: Vec<[u8; 4]> = (0..pixels.len() / 4 / width)
-        .filter_map(|y| pixel(&pixels, width, width - 1, y))
+        .flat_map(|y| (width - 24..width).map(move |x| (x, y)))
+        .filter_map(|(x, y)| pixel(&pixels, width, x, y))
         .collect();
     expect_that!(margin, each(eq(&[0, 0, 0, 0])));
     Ok(())
 }
 
-/// A rounded corner's edge is as transparent whether or not the screen paints its cells, since the
-/// window's outline cuts its contents once.
+/// A cell painted up to a rounded corner keeps its own color at the corner's edge, only less
+/// opaque, since the window's outline cuts its contents once.
 #[googletest::test]
 fn cuts_the_corners_once() -> eyre::Result<()> {
-    let args = ["-", "--border.radius", "8", "--padding", "0"];
-    let (_, plain) = ghostshot("corner-plain", &args, b"ab\n")?;
-    let painted = b"\x1b[48;2;40;44;52mab\x1b[0m\n";
-    let (_, painted) = ghostshot("corner-painted", &args, painted)?;
-    let (plain, width) = decode(&plain.ok_or_eyre("no image")?)?;
-    let (painted, _) = decode(&painted.ok_or_eyre("no image")?)?;
-    expect_that!(pixel(&painted, width, 2, 2), eq(pixel(&plain, width, 2, 2)));
+    let args = [
+        "-",
+        "--size",
+        "2x2",
+        "--padding",
+        "0",
+        "--border.radius",
+        "8",
+        "--background",
+        "#0000ff",
+    ];
+    let (_, image) = ghostshot("corner", &args, b"\x1b[48;2;255;0;0m  ")?;
+    let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
+    // The pixel at the left edge, 11 pixels down, lies on the 16-pixel corner's curve.
+    let [red, green, blue, alpha] = pixel(&pixels, width, 0, 11).ok_or_eyre("no pixel")?;
+    expect_that!((red, green, blue), eq((255, 0, 0)));
+    expect_that!(alpha, gt(0).and(lt(255)));
     Ok(())
 }
 
