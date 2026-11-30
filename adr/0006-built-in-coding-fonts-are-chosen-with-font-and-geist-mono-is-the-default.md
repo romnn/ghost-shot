@@ -21,9 +21,12 @@ regular, bold, italic and bold-italic faces:
 - IBM Plex Mono (`ibm-plex-mono`);
 - Source Code Pro (`source-code-pro`).
 
-DejaVu Sans Mono stays built in as the fallback for symbols a family lacks.
+JetBrains Mono NL's regular face, then DejaVu Sans Mono, are the fallbacks for symbols a family
+lacks, so terminal symbols such as powerline's branch draw in every family.
 One flag, `--font`, takes either a built-in family's name or up to four font files told apart by
-their own style; freeze's `--font.family` and `--font.file` are aliases of it.
+their own style; a file named like a family is passed as `./name`.
+freeze's `--font.family` and `--font.file` keep their meanings and cannot be combined with
+`--font`; as in freeze, a file wins over a family name.
 A family's name may also be written as its display name, such as `"JetBrains Mono"`, ignoring case
 and with spaces for dashes.
 

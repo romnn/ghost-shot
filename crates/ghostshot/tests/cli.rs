@@ -275,13 +275,25 @@ fn draws_with_each_built_in_family() -> eyre::Result<()> {
     )?;
     expect_that!(freeze.as_ref(), some(eq(&images[1])));
 
-    // A built-in family is the whole family, so it cannot mix with files.
-    let args = ["-", "--font", "geist-mono", "--font", "other.ttf"];
-    let (output, image) = ghostshot("mixed", &args, text)?;
-    expect_that!(image, none());
+    // freeze's file wins over its family name, which only labels it.
+    let plex = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/IBMPlexMono-Regular.ttf");
+    let (_, file) = ghostshot("file", &["-", "--font", plex], text)?;
+    let args = ["-", "--font.family", "JetBrains Mono", "--font.file", plex];
+    let (_, labeled) = ghostshot("labeled-file", &args, text)?;
+    expect_that!(labeled, some(eq(file.as_ref().ok_or_eyre("no image")?)));
+    Ok(())
+}
+
+/// Terminal symbols that Geist Mono lacks, such as powerline's branch, come from the built-in
+/// fallbacks.
+#[googletest::test]
+fn draws_terminal_symbols_the_default_family_lacks() -> eyre::Result<()> {
+    let (output, image) = ghostshot("symbols", &["-"], "\u{e0a0} main ⋮ ␛\n".as_bytes())?;
     expect_that!(
-        String::from_utf8(output.stderr)?,
-        contains_substring("one built-in family")
+        image,
+        some(anything()),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
     Ok(())
 }

@@ -144,7 +144,11 @@ Options:
       --shadow.x <SHADOW_X>             The shadow's horizontal offset in points [default: 0]
       --shadow.y <SHADOW_Y>             The shadow's vertical offset in points [default: 0]
       --shadow.color <SHADOW_COLOR>     The shadow's color, `#rrggbb` or `#rrggbbaa`
-      --font <FAMILY|FILE>              A built-in family, or up to four font files [default: geist-mono]
+      --font <FAMILY|FILE>              The font to draw text with: a built-in family, geist-mono
+                                        (the default), jetbrains-mono, ibm-plex-mono or
+                                        source-code-pro; or up to four font files
+      --font.family <FAMILY>            freeze's name for a built-in family
+      --font.file <FILE>                freeze's name for a font file
       --font.fallback <FONT_FALLBACKS>  A font file for characters the family lacks
       --font.size <FONT_SIZE>           The font size in points [default: 14]
       --line-height <LINE_HEIGHT>       The cell height relative to the font size [default: 1.2]
@@ -178,8 +182,8 @@ ghostshot styles.ansi --font ibm-plex-mono -o styles.png
 ghostshot styles.ansi --font Iosevka-Regular.ttf --font Iosevka-Bold.ttf -o styles.png
 ```
 
-[DejaVu Sans Mono](https://dejavu-fonts.github.io) is built in as the fallback for symbols a family
-lacks, and `--font.fallback` adds more, such as a CJK or color emoji font. A character no font has
+JetBrains Mono and [DejaVu Sans Mono](https://dejavu-fonts.github.io) are the fallbacks for
+symbols a family lacks, and `--font.fallback` adds more, such as a CJK or color emoji font. A character no font has
 fails the run unless `--allow-missing-glyphs` draws it blank. The fonts' licenses are in
 [`crates/ghostshot/fonts/`](crates/ghostshot/fonts).
 
@@ -205,7 +209,7 @@ It fixes what freeze 0.2.2 gets wrong:
   red above. libghostty-vt honors it.
 - **One font file.** freeze embeds a single `--font.file`, so its PNG draws italic in the regular
   face. ghostshot takes regular, bold, italic and bold italic faces, and fallback fonts;
-  `--font.family` and `--font.file` both work as names for its `--font`.
+  freeze's `--font.family` and `--font.file` still work.
 - **Line art.** Box drawing, blocks, braille and powerline separators are drawn to fill their cells,
   so lines join at any line height; only the diagonals `╱╲╳` narrow where they cross a cell corner.
 - **No images.** freeze has no kitty graphics.

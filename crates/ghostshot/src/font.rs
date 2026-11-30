@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use color_eyre::eyre::{self, WrapErr as _};
+
+use crate::cli::Typeface;
 use skrifa::raw::TableProvider as _;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Scaler, Source, StrikeWith};
@@ -63,8 +65,18 @@ const FAMILIES: [Family; 4] = [
     },
 ];
 
-/// The fallback for symbols a family lacks, always tried last.
-const DEJAVU_SANS_MONO: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
+/// The fallbacks for symbols a family lacks, always tried last: the regular face of
+/// `jetbrains-mono`, which has powerline and other terminal symbols that not every family has,
+/// then `DejaVuSansMono.ttf`, for the rest.
+const FALLBACKS: [&[u8]; 2] = [
+    include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf"),
+    include_bytes!("../fonts/DejaVuSansMono.ttf"),
+];
+
+/// Whether `name` names a built-in family.
+pub fn is_family(name: &str) -> bool {
+    built_in(name).is_some()
+}
 
 /// The built-in family `name` names, ignoring case and taking spaces for dashes, so that freeze's
 /// `--font.family "JetBrains Mono"` finds `jetbrains-mono`.
@@ -110,8 +122,7 @@ pub struct Fonts {
 
 /// The fonts to load, as the command line gives them.
 pub struct FontOptions<'a> {
-    /// A built-in family's name, or up to four font files of one family.
-    pub fonts: &'a [String],
+    pub typeface: &'a Typeface,
     /// Fonts for characters the family lacks, tried in order before the built-in fallback.
     pub fallbacks: &'a [PathBuf],
     /// The font size in pixels.
@@ -136,29 +147,28 @@ pub struct Metrics {
 impl Fonts {
     /// Loads the fonts the options name.
     pub fn load(options: &FontOptions<'_>) -> eyre::Result<Self> {
-        let mut faces = match options.fonts {
-            [name] if let Some(family) = built_in(name) => family
+        let mut faces = match options.typeface {
+            Typeface::Family(name) => built_in(name)
+                .ok_or_else(|| {
+                    eyre::eyre!(
+                        "there is no built-in font family {name}; they are {}",
+                        FAMILIES
+                            .map(|family| family.names.first().copied().unwrap_or_default())
+                            .join(", ")
+                    )
+                })?
                 .faces
                 .into_iter()
                 .map(|data| Face::new(Rc::from(data), name))
                 .collect::<eyre::Result<Vec<_>>>()?,
-            files => {
-                if let Some(name) = files.iter().find(|name| built_in(name).is_some()) {
-                    eyre::bail!(
-                        "--font takes one built-in family or up to four font files, not \
-                         {name} among others"
-                    );
-                }
-                family(files)?
-            }
+            Typeface::Files(files) => family(files)?,
         };
         for path in options.fallbacks {
             faces.push(load(path)?);
         }
-        faces.push(Face::new(
-            Rc::from(DEJAVU_SANS_MONO),
-            "the built-in fallback",
-        )?);
+        for data in FALLBACKS {
+            faces.push(Face::new(Rc::from(data), "a built-in fallback")?);
+        }
         Ok(Self {
             faces,
             size: options.size,
@@ -212,20 +222,14 @@ impl Fonts {
 /// Each file goes to the face its own weight and style say it is.
 /// A missing face is drawn with the nearest one given: bold italic with italic, then bold, and
 /// bold or italic with regular, which is the first face given when no file is regular.
-fn family(files: &[String]) -> eyre::Result<Vec<Face>> {
+fn family(files: &[PathBuf]) -> eyre::Result<Vec<Face>> {
     if files.len() > 4 {
-        eyre::bail!(
-            "--font takes at most four font files: regular, bold, italic and bold italic, or one \
-             of the built-in families {}",
-            FAMILIES
-                .map(|family| family.names.first().copied().unwrap_or_default())
-                .join(", ")
-        );
+        eyre::bail!("--font takes at most four font files: regular, bold, italic and bold italic");
     }
     let mut slots: [Option<Face>; 4] = [None, None, None, None];
     let mut first = None;
     for path in files {
-        let face = load(Path::new(path))?;
+        let face = load(path)?;
         first.get_or_insert_with(|| face.clone());
         let attributes = face.font().attributes();
         let bold = attributes.weight().0 >= 600;
@@ -235,14 +239,14 @@ fn family(files: &[String]) -> eyre::Result<Vec<Face>> {
             continue;
         };
         if entry.is_some() {
-            eyre::bail!("{path} is a second {} face", style_name(slot));
+            eyre::bail!("{} is a second {} face", path.display(), style_name(slot));
         }
         *entry = Some(face);
     }
     let [regular, bold, italic, bold_italic] = slots;
     let regular = regular
         .or(first)
-        .ok_or_else(|| eyre::eyre!("--font needs a built-in family or a font file"))?;
+        .ok_or_else(|| eyre::eyre!("--font needs a font file"))?;
     let bold_italic = bold_italic
         .or_else(|| italic.clone())
         .or_else(|| bold.clone())

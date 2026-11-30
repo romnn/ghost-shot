@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use clap::Parser;
 
+use crate::font;
 use crate::grid::Rgb;
 use crate::render::{Border, Frame, Rgba, Shadow, Sides};
 
@@ -89,16 +90,24 @@ pub struct Cli {
     #[arg(long = "shadow.color", default_value = "#000000", value_parser = parse_rgba)]
     pub shadow_color: Rgba,
 
-    /// The font to draw text with: a built-in family, geist-mono, jetbrains-mono, ibm-plex-mono
-    /// or source-code-pro; or a font file, repeated for up to four faces of one family told apart
-    /// by their own style.
+    /// The font to draw text with: a built-in family, geist-mono (the default), jetbrains-mono,
+    /// ibm-plex-mono or source-code-pro; or a font file, repeated for up to four faces of one
+    /// family told apart by their own style.
     #[arg(
         long = "font",
-        visible_aliases = ["font.family", "font.file"],
         value_name = "FAMILY|FILE",
-        default_value = "geist-mono"
+        conflicts_with_all = ["font_family", "font_files"]
     )]
-    pub fonts: Vec<String>,
+    pub fonts: Vec<PathBuf>,
+
+    /// freeze's name for a built-in family, as `--font` takes it.
+    #[arg(long = "font.family", value_name = "FAMILY")]
+    pub font_family: Option<String>,
+
+    /// freeze's name for a font file, as `--font` takes it; it wins over `--font.family`, as in
+    /// freeze.
+    #[arg(long = "font.file", value_name = "FILE")]
+    pub font_files: Vec<PathBuf>,
 
     /// A font file for characters the family lacks, such as CJK or emoji; repeatable, tried in
     /// order.
@@ -123,6 +132,25 @@ pub struct Cli {
 }
 
 impl Cli {
+    /// The typeface the font flags choose.
+    pub fn typeface(&self) -> Typeface {
+        // freeze's file wins over its family name, which then only labels it.
+        if !self.font_files.is_empty() {
+            return Typeface::Files(self.font_files.clone());
+        }
+        if let Some(family) = &self.font_family {
+            return Typeface::Family(family.clone());
+        }
+        match self.fonts.as_slice() {
+            [] => Typeface::Family(DEFAULT_FAMILY.to_owned()),
+            // One value names a family when it is one; a file of that name is `./name`.
+            [name] if name.to_str().is_some_and(font::is_family) => {
+                Typeface::Family(name.to_string_lossy().into_owned())
+            }
+            files => Typeface::Files(files.to_vec()),
+        }
+    }
+
     /// The window and the space around it.
     pub fn frame(&self) -> Frame {
         Frame {
@@ -145,6 +173,18 @@ impl Cli {
             },
         }
     }
+}
+
+/// The built-in family drawn without a font flag.
+const DEFAULT_FAMILY: &str = "geist-mono";
+
+/// The fonts text is drawn with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Typeface {
+    /// A built-in family, by name.
+    Family(String),
+    /// Up to four font files of one family.
+    Files(Vec<PathBuf>),
 }
 
 /// A terminal size in cells.

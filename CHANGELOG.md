@@ -3,7 +3,8 @@
 ## Unreleased
 
 - Build in Geist Mono, the new default, JetBrains Mono NL, IBM Plex Mono and Source Code Pro, chosen
-  with `--font`, which also takes font files; `--font.family` and `--font.file` are its aliases.
+  with `--font`, which also takes font files; freeze's `--font.family` and `--font.file` still work.
+  JetBrains Mono is a fallback for terminal symbols, such as powerline's, that a family lacks.
 - Render an ANSI file or standard input to PNG with freeze's window flags: padding, margin, window
   controls, border, corner radius, a shadow with color and alpha, and fixed width and height.
 - DejaVu Sans Mono as a built-in fallback and `--font.fallback` fonts, with combining marks shaped

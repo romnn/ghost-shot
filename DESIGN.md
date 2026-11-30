@@ -245,7 +245,7 @@ switching a terminal screenshot is replacing the program name:
 | `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same, in points; background defaults to the theme's, padding to 20 on every side                                                                                              |
 | `-r --border.radius`, `--border.width`, `--border.color`                                  | same                                                                                                                                                                          |
 | `--shadow.blur`, `--shadow.x`, `--shadow.y`                                               | same, plus `--shadow.color #rrggbbaa`                                                                                                                                         |
-| `--font.family`, `--font.file`, `--font.size`, `--line-height`                            | `--font` takes a built-in family's name or up to four font files (bold and italic told apart by the font's own style bits), with both freeze names as aliases; `--font.fallback` adds fonts   |
+| `--font.family`, `--font.file`, `--font.size`, `--line-height`                            | `--font` takes a built-in family's name or up to four font files (bold and italic told apart by the font's own style bits); freeze's two flags keep their meanings; `--font.fallback` adds fonts |
 
 New flags: `--size <cols>x<rows>` (default for files: the widest line and the line count, for
 lines of text with colors, styles and links; output that moves the cursor or shows images needs
