@@ -177,7 +177,9 @@ impl Layout {
         let width = margin.left + window_width + margin.right;
         let height = margin.top + window_height + margin.bottom;
         if u64::from(width) * u64::from(height) > MAX_PIXELS {
-            eyre::bail!("the image would be {width} by {height} pixels, more than ghost-shot draws");
+            eyre::bail!(
+                "the image would be {width} by {height} pixels, more than ghost-shot draws"
+            );
         }
         let shadow = frame.shadow;
         Ok(Self {
