@@ -59,6 +59,10 @@ Its modules:
   ([ADR 10](adr/0010-images-are-drawn-with-tiny-skia-and-swash-and-svg-draws-glyph-outlines.md)).
 - `fuzz`: entry points for the fuzz targets in `fuzz/`, compiled only for fuzzing and tests.
 
+Releases are cross-built from Linux by goreleaser with cargo-zigbuild (`.goreleaser.yaml`,
+`task release`): static musl binaries for Linux, and binaries for macOS and Windows, each archive
+carrying the licenses of everything linked into it, and a Homebrew cask.
+
 ## Determinism
 
 The same ghostshot binary, given the same input, options, and font, theme and config files, writes
