@@ -471,7 +471,7 @@ fn color_bitmap_pixels(face: &Face, size: f32, id: GlyphId) -> Option<u64> {
     let font = skrifa::FontRef::from_index(&face.data, 0).ok()?;
     let glyph = skrifa::bitmap::BitmapStrikes::new(&font)
         .iter()
-        .find(|candidate| candidate.ppem() == f32::from(strike.ppem()))?
+        .find(|candidate| round(candidate.ppem()) == i32::from(strike.ppem()))?
         .get(skrifa::GlyphId::new(u32::from(id)))?;
     let scale = size / f32::from(strike.ppem());
     let resized = |length: u32| u64::try_from(round(float(length) * scale)).unwrap_or(u64::MAX);
