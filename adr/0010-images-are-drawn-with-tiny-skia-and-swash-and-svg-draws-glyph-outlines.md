@@ -33,7 +33,7 @@ but shaping and COLR rendering would need separate code) and fontdue (no color g
 
 Output depends only on the grid, the options and the pinned fonts.
 tiny-skia's float paths (path anti-aliasing, image scaling) may differ by a level between
-architectures, so byte-identical output is promised per target.
+architectures, so byte-identical output is promised for the same binary.
 SVG text is outlines, so it needs no installed fonts but cannot be selected, and it carries the
 outlines of the glyphs it shows, which the built-in fonts' licenses allow.
 Each viewer rasterizes an SVG's paths, images and blur itself.
