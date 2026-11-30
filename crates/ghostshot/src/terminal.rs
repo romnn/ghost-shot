@@ -47,6 +47,15 @@ struct ImageKey {
     generation: u64,
 }
 
+/// The cursor's position, counted from 0, and whether it waits at the right margin.
+#[cfg(any(fuzzing, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Cursor {
+    pub col: u16,
+    pub row: u16,
+    pub pending_wrap: bool,
+}
+
 /// A terminal of a fixed size in cells and pixels, with kitty graphics on.
 pub struct Terminal {
     inner: libghostty_vt::Terminal<'static, 'static>,
@@ -202,6 +211,17 @@ impl Terminal {
     /// The cursor's column, counted from 0.
     pub fn cursor_column(&self) -> eyre::Result<u16> {
         Ok(self.inner.cursor_x()?)
+    }
+
+    /// Where the cursor is, and whether it waits at the right margin for the next character to
+    /// wrap.
+    #[cfg(any(fuzzing, test))]
+    pub fn cursor(&self) -> eyre::Result<Cursor> {
+        Ok(Cursor {
+            col: self.inner.cursor_x()?,
+            row: self.inner.cursor_y()?,
+            pending_wrap: self.inner.is_cursor_pending_wrap()?,
+        })
     }
 
     /// Whether erasing now paints a background color of its own.

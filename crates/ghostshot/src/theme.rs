@@ -270,7 +270,8 @@ mod tests {
     }
 
     proptest! {
-        /// Any text parses or is refused with an error naming one of its lines, and never panics.
+        /// Any text is refused exactly when one of its lines is refused on its own, with an error
+        /// naming the first such line, and never panics.
         #[test]
         fn names_the_line_of_any_error(
             text in prop_oneof![
@@ -278,13 +279,14 @@ mod tests {
                 "((palette|foreground|background|cursor-color|#)? ?=? ?[0-9a-zA-Z#=:/ ]{0,10}\n){0,5}",
             ],
         ) {
-            if let Err(err) = parse(text.lines(), &DEFAULTS) {
-                let message = format!("{err:#}");
-                let lines = text.lines().count();
-                prop_assert!(
-                    (1..=lines).any(|number| message.starts_with(&format!("line {number}: "))),
-                    "{message}"
-                );
+            let first = (1..)
+                .zip(text.lines())
+                .find(|(_, line)| parse(std::iter::once(*line), &DEFAULTS).is_err())
+                .map(|(number, _)| format!("line {number}: "));
+            let error = parse(text.lines(), &DEFAULTS).err().map(|err| format!("{err:#}"));
+            prop_assert_eq!(error.is_some(), first.is_some(), "{:?}", error);
+            if let (Some(error), Some(first)) = (&error, &first) {
+                prop_assert!(error.starts_with(first.as_str()), "{error}, not {first}");
             }
         }
 

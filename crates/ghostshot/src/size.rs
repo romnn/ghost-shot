@@ -241,7 +241,8 @@ mod tests {
     }
 
     thread_local! {
-        /// ghostshot's default image with the built-in fonts, loaded once per test process.
+        /// ghostshot's default image with the built-in fonts, loaded once per test process for
+        /// the tests that draw.
         static VARIANT: Variant = {
             let cli = Cli::try_parse_from(["ghostshot", "-"]).expect("parse the defaults");
             let shot = Shot {
@@ -302,8 +303,7 @@ mod tests {
             after in output(),
         ) {
             let output = format!("{}{}{refused}{}", before.body, before.end, after.body);
-            let setup = VARIANT.with(Variant::setup);
-            prop_assert!(guess(output.as_bytes(), &setup).is_err(), "{output:?} has a size");
+            prop_assert!(guess(output.as_bytes(), &fuzz::SETUP).is_err(), "{output:?} has a size");
         }
     }
 }

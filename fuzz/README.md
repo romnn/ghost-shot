@@ -12,14 +12,23 @@ checks double as oracles of the property tests in `crates/ghostshot/src`, which 
 
 ## Targets
 
-| Target     | Input                                                    | Oracle                                                                                                                                                                                                                                                         |
-| ---------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `replay`   | Recorded terminal output                                 | Replayed on a 20x6 screen, the screen has that many rows and columns, every wide character is followed by its spacer, every image holds all its pixels and all of them fit in ghostshot's pixel budget, and the screen draws with the built-in fonts.          |
-| `kitty`    | Output whose kitty graphics payloads are raw, not base64 | The same screen checks on a 40x12 screen, without drawing. The target encodes each payload, so the fuzzer mutates pixels, PNG and zlib data directly. Placements may lie partly off the screen, as negative origins are legal, so they are not checked for it. |
-| `guess`    | Recorded terminal output                                 | Whenever ghostshot guesses a size, the screen at that size equals the same cells of a screen three columns wider and a row taller, and the larger screen is blank beyond them, so the guess cut nothing off and the right margin never took part.              |
-| `config`   | UTF-8 text                                               | Parsing a freeze JSON config never panics.                                                                                                                                                                                                                     |
-| `theme`    | UTF-8 text                                               | Parsing a Ghostty theme file never panics.                                                                                                                                                                                                                     |
-| `scenario` | UTF-8 text                                               | Parsing a scenario never panics.                                                                                                                                                                                                                               |
+- **`replay`**, recorded terminal output: replayed on a 20x6 screen, the screen has that many rows
+  and columns, every wide character is followed by its spacer, every image holds all its pixels
+  and all of them fit in ghostshot's pixel budget, and the screen draws as PNG and SVG with the
+  built-in fonts.
+- **`kitty`**, kitty graphics: the same screen checks on a 40x12 screen, without drawing. Input
+  that starts with ESC is terminal output whose kitty payloads are raw, and the target encodes them
+  as base64; any other input is one payload of any bytes, `ESC \` included, in a PNG, zlib RGB or
+  zlib RGBA command its first byte picks. Either way the fuzzer mutates pixels, PNG and zlib data
+  directly. Placements may lie partly off the screen, as negative origins are legal. A unit test
+  checks that every committed seed shows an image.
+- **`guess`**, recorded terminal output: whenever ghostshot guesses a size, the output replays at
+  that size and on a screen three columns wider and a row taller with the cursor in the same place
+  after every character (a cursor waiting at the right margin counts as past it) and the same
+  cells, the larger screen blank beyond them. So the guess cut nothing off and the right margin
+  never took part. The screens are compared directly, without the pixel budget of a drawn image.
+- **`config`**, **`theme`**, **`scenario`**, UTF-8 text: parsing a freeze JSON config, a Ghostty
+  theme file or a scenario never panics.
 
 ## Prerequisites
 
@@ -45,21 +54,23 @@ task fuzz:build                          # builds every target, as CI does
 
 CI only builds the targets, so they keep compiling; fuzzing runs locally.
 
-A crashing input is written to `artifacts/<target>/`. Reproduce it from this directory, where the
-toolchain file selects nightly:
+A crashing input is written to `artifacts/<target>/`. Reproduce and minimize it from this
+directory, where the toolchain file selects nightly, with the tasks' sanitizer and target:
 
 ```bash
-cargo fuzz run --sanitizer none --target "$(rustc -vV | sed -n 's/^host: //p')" \
-  replay artifacts/replay/crash-<hash>
+host="$(rustc -vV | sed -n 's/^host: //p')"
+cargo fuzz run --sanitizer none --target "$host" replay artifacts/replay/crash-<hash>
+cargo fuzz tmin --sanitizer none --target "$host" replay artifacts/replay/crash-<hash>
 ```
 
-Minimize it with `cargo fuzz tmin`, keep the minimized input as an ordinary regression test in the
-crate, and fix the cause; a corpus entry alone is not a regression test.
+Keep the minimized input as an ordinary regression test in the crate, and fix the cause; a corpus
+entry alone is not a regression test.
 
 ## Seeds and corpus
 
 `seeds/<target>/` holds the committed seeds: the golden outputs of `crates/ghostshot/tests/golden`,
-small kitty streams of every payload format with placements, placeholders and chunks (their
-payloads raw), the size guess's test cases, the presets and test configs, a built-in theme, and
+small kitty streams of every payload format, grayscale PNG images included, with placements,
+placeholders, chunks and a query (their payloads raw), whole payloads for the envelopes, the size
+guess's test cases, the presets and test configs, a built-in theme, and
 the scenarios of the tests and the README. libFuzzer reads them and grows its own corpus in the
 git-ignored `corpus/<target>/`.

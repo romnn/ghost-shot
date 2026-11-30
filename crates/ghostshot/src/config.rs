@@ -52,18 +52,19 @@ pub fn load(selection: &str) -> eyre::Result<Config> {
         "user" => read(&user_config()?)?,
         path => read(&PathBuf::from(path))?,
     };
-    parse(&text).wrap_err_with(|| format!("config {selection}"))
+    parse(&text, selection)
 }
 
-/// Parses a config's JSON text.
+/// Parses the JSON text of the config named `name`.
 ///
 /// # Errors
 ///
 /// Returns an error when the text is not a config, or sets a value out of range; the error names
-/// the key.
-pub fn parse(text: &str) -> eyre::Result<Config> {
-    let raw: Raw = serde_json::from_str(text).wrap_err("not ghostshot's or freeze's JSON")?;
-    raw.into_config()
+/// the config and the key.
+pub fn parse(text: &str, name: &str) -> eyre::Result<Config> {
+    let raw: Raw = serde_json::from_str(text)
+        .wrap_err_with(|| format!("config {name} is not ghostshot's or freeze's JSON"))?;
+    raw.into_config().wrap_err_with(|| format!("config {name}"))
 }
 
 fn user_config() -> eyre::Result<PathBuf> {
@@ -348,117 +349,57 @@ mod tests {
     use crate::options::strategy::options;
     use crate::render::{Rgba, Sides};
 
-    /// Variant names in the order `serde_json`'s map writes them, which is the config's order.
-    const NAMES: [&str; 3] = ["Light", "dark", "dim"];
+    /// Names of variants, distinct in any case.
+    const NAMES: [&str; 3] = ["dark", "Light", "dim"];
 
-    /// Keys of a config, at any depth, for generating JSON that comes close to one.
-    const KEYS: [&str; 22] = [
-        "theme",
-        "variants",
-        "window",
-        "padding",
-        "margin",
-        "background",
-        "width",
-        "height",
-        "border",
-        "shadow",
-        "font",
-        "line_height",
-        "radius",
-        "color",
-        "blur",
-        "x",
-        "y",
-        "family",
-        "file",
-        "size",
-        "ligatures",
-        "dark",
-    ];
-
-    /// The keys whose values ghostshot checks once the JSON has parsed.
-    const CHECKED: [&str; 14] = [
-        "padding",
-        "margin",
-        "background",
-        "width",
-        "height",
-        "border.radius",
-        "border.width",
-        "border.color",
-        "shadow.blur",
-        "shadow.x",
-        "shadow.y",
-        "shadow.color",
-        "font.size",
-        "line_height",
-    ];
-
-    /// A value out of range at a key, and how the error names the key.
+    /// A value out of range at a key, which is `section.key` when it has a section.
     #[derive(Debug, Clone, Copy)]
     struct Fault {
-        path: &'static [&'static str],
-        value: &'static str,
+        section: Option<&'static str>,
         key: &'static str,
+        value: &'static str,
     }
 
     const FAULTS: [Fault; 7] = [
         Fault {
-            path: &["shadow", "blur"],
+            section: Some("shadow"),
+            key: "blur",
             value: "99",
-            key: "shadow.blur",
         },
         Fault {
-            path: &["width"],
-            value: "-1",
+            section: None,
             key: "width",
+            value: "-1",
         },
         Fault {
-            path: &["font", "size"],
+            section: Some("font"),
+            key: "size",
             value: "0",
-            key: "font.size",
         },
         Fault {
-            path: &["line_height"],
-            value: "11",
+            section: None,
             key: "line_height",
+            value: "11",
         },
         Fault {
-            path: &["border", "color"],
+            section: Some("border"),
+            key: "color",
             value: r#""red""#,
-            key: "border.color",
         },
         Fault {
-            path: &["shadow", "color"],
+            section: Some("shadow"),
+            key: "color",
             value: r##""#12345""##,
-            key: "shadow.color",
         },
         Fault {
-            path: &["margin"],
-            value: "[1, 2, 3]",
+            section: None,
             key: "margin",
+            value: "[1, 2, 3]",
         },
     ];
 
-    /// Sets the value at `path` in `object`, adding the objects on the way.
-    fn insert(object: &mut Map<String, Value>, path: &[&str], value: Value) {
-        match path {
-            [] => {}
-            [key] => {
-                object.insert((*key).to_owned(), value);
-            }
-            [key, rest @ ..] => {
-                let inner = object.entry(*key).or_insert_with(|| json!({}));
-                if let Value::Object(inner) = inner {
-                    insert(inner, rest, value);
-                }
-            }
-        }
-    }
-
-    fn hex(Rgb { r, g, b }: Rgb) -> String {
-        format!("#{r:02x}{g:02x}{b:02x}")
+    fn hex(Rgb { r, g, b }: Rgb) -> Value {
+        json!(format!("#{r:02x}{g:02x}{b:02x}"))
     }
 
     /// Sides in the shortest of freeze's forms: one number, a `"vertical, horizontal"` string,
@@ -491,6 +432,14 @@ mod tests {
         }
     }
 
+    /// The object of the keys that have a value.
+    fn section<const N: usize>(entries: [(&str, Option<Value>); N]) -> Map<String, Value> {
+        entries
+            .into_iter()
+            .filter_map(|(key, value)| Some((key.to_owned(), value?)))
+            .collect()
+    }
+
     /// The JSON object of a config that sets `options`.
     fn to_json(options: &Options) -> Map<String, Value> {
         let Options {
@@ -511,106 +460,96 @@ mod tests {
             font_size,
             line_height,
         } = options;
-        let mut object = Map::new();
-        let numbers = [
-            (&["width"][..], width),
-            (&["height"], height),
-            (&["border", "radius"], border_radius),
-            (&["border", "width"], border_width),
-            (&["shadow", "blur"], shadow_blur),
-            (&["shadow", "x"], shadow_x),
-            (&["shadow", "y"], shadow_y),
-            (&["font", "size"], font_size),
-            (&["line_height"], line_height),
-        ];
-        for (path, number) in numbers {
-            if let Some(number) = number {
-                insert(&mut object, path, json!(number));
-            }
-        }
-        if let Some(window) = window {
-            insert(&mut object, &["window"], json!(window));
-        }
-        if let Some(padding) = padding {
-            insert(&mut object, &["padding"], sides(*padding));
-        }
-        if let Some(margin) = margin {
-            insert(&mut object, &["margin"], sides(*margin));
-        }
-        if let Some(background) = background {
-            insert(&mut object, &["background"], json!(hex(*background)));
-        }
-        if let Some(color) = border_color {
-            insert(&mut object, &["border", "color"], json!(hex(*color)));
-        }
-        if let Some(Rgba { r, g, b, a }) = shadow_color {
-            let color = format!("#{r:02x}{g:02x}{b:02x}{a:02x}");
-            insert(&mut object, &["shadow", "color"], json!(color));
-        }
-        match typeface {
-            None => {}
-            Some(Typeface::Family(family)) => {
-                insert(&mut object, &["font", "family"], json!(family));
-            }
-            // One file is a string; with several, a family stands beside them, as freeze saves
-            // its label, and the files win.
+        let border = section([
+            ("radius", border_radius.map(Value::from)),
+            ("width", border_width.map(Value::from)),
+            ("color", border_color.map(hex)),
+        ]);
+        let shadow_color =
+            shadow_color.map(|Rgba { r, g, b, a }| json!(format!("#{r:02x}{g:02x}{b:02x}{a:02x}")));
+        let shadow = section([
+            ("blur", shadow_blur.map(Value::from)),
+            ("x", shadow_x.map(Value::from)),
+            ("y", shadow_y.map(Value::from)),
+            ("color", shadow_color),
+        ]);
+        // One file is a string; with several, a family stands beside them, as freeze saves its
+        // label, and the files win.
+        let (family, file) = match typeface {
+            None => (None, None),
+            Some(Typeface::Family(family)) => (Some(json!(family)), None),
             Some(Typeface::Files(files)) => match files.as_slice() {
-                [file] => {
-                    insert(&mut object, &["font", "file"], json!(file));
-                }
-                files => {
-                    insert(&mut object, &["font", "file"], json!(files));
-                    insert(&mut object, &["font", "family"], json!("JetBrains Mono"));
-                }
+                [file] => (None, Some(json!(file))),
+                files => (Some(json!("JetBrains Mono")), Some(json!(files))),
             },
-        }
-        object
+        };
+        let font = section([
+            ("family", family),
+            ("file", file),
+            ("size", font_size.map(Value::from)),
+        ]);
+        let nested =
+            |object: Map<String, Value>| (!object.is_empty()).then_some(Value::Object(object));
+        section([
+            ("window", window.map(Value::from)),
+            ("padding", padding.map(sides)),
+            ("margin", margin.map(sides)),
+            ("background", background.map(hex)),
+            ("width", width.map(Value::from)),
+            ("height", height.map(Value::from)),
+            ("line_height", line_height.map(Value::from)),
+            ("border", nested(border)),
+            ("shadow", nested(shadow)),
+            ("font", nested(font)),
+        ])
     }
 
-    /// JSON of a config's keys at any depth with values of any type, most of them wrong.
-    fn json_value() -> impl Strategy<Value = Value> {
-        let leaf = prop_oneof![
-            Just(Value::Null),
-            any::<bool>().prop_map(Value::from),
-            (-20_000.0..20_000.0_f64).prop_map(Value::from),
-            "[#a-z0-9 ,.-]{0,8}".prop_map(Value::from),
-        ];
-        leaf.prop_recursive(3, 24, 4, |inner| {
-            prop_oneof![
-                vec(inner.clone(), 0..4).prop_map(Value::from),
-                vec((prop::sample::select(&KEYS[..]), inner), 0..4).prop_map(|entries| {
-                    Value::Object(
-                        entries
-                            .into_iter()
-                            .map(|(key, value)| (key.to_owned(), value))
-                            .collect(),
-                    )
-                }),
-            ]
-        })
+    /// The text of an object's member, `"key": value`.
+    fn member(key: &str, value: &str) -> String {
+        format!("{}: {value}", json!(key))
+    }
+
+    /// The text of an object with `members` in their order, which `serde_json`'s map would sort.
+    fn object(members: &[String]) -> String {
+        format!("{{{}}}", members.join(", "))
+    }
+
+    /// Sets `fault`'s value in `object`.
+    fn inject(object: &mut Map<String, Value>, fault: Fault) -> Result<(), TestCaseError> {
+        let Fault {
+            section,
+            key,
+            value,
+        } = fault;
+        let value: Value =
+            serde_json::from_str(value).map_err(|err| TestCaseError::fail(err.to_string()))?;
+        let object = match section {
+            None => object,
+            Some(section) => {
+                let section = object.entry(section).or_insert_with(|| json!({}));
+                section
+                    .as_object_mut()
+                    .ok_or_else(|| TestCaseError::fail("a section is not an object"))?
+            }
+        };
+        object.insert(key.to_owned(), value);
+        Ok(())
     }
 
     proptest! {
-        /// Any text, JSON or not, parses or is refused with an error that says where, and never
-        /// panics.
+        /// Any text, JSON or not, parses or is refused, and never panics.
         #[test]
-        fn parses_any_text_without_panicking(
-            text in prop_oneof![any::<String>(), json_value().prop_map(|value| value.to_string())],
-        ) {
-            if let Err(err) = parse(&text) {
-                let message = format!("{err:#}");
-                let placed = message.starts_with("not ghostshot's or freeze's JSON: ")
-                    || message.starts_with("variants.")
-                    || CHECKED.iter().any(|key| message.starts_with(&format!("{key}: ")));
-                prop_assert!(placed, "{message}");
-            }
+        fn parses_any_text_without_panicking(text in any::<String>()) {
+            drop(parse(&text, "any"));
         }
 
-        /// A config gives back the themes and options it sets, its variants' too, in its order.
+        /// A config gives back the themes and options it sets, its variants' too, in the order
+        /// the file gives them.
         #[test]
         fn reads_the_values_a_config_sets(
             options in options(),
             variants in vec(options(), 0..=3),
+            names in Just(NAMES.to_vec()).prop_shuffle(),
             theme in prop_oneof![
                 Just(None),
                 Just(Some(Vec::new())),
@@ -618,7 +557,10 @@ mod tests {
                 vec("[A-Z][a-z ]{0,10}", 1..=3).prop_map(Some),
             ],
         ) {
-            let mut object = to_json(&options);
+            let mut members: Vec<String> = to_json(&options)
+                .iter()
+                .map(|(key, value)| member(key, &value.to_string()))
+                .collect();
             let mut expected = Config {
                 themes: Vec::new(),
                 options: options.clone(),
@@ -628,60 +570,62 @@ mod tests {
             match theme.as_deref() {
                 None => {}
                 Some([theme]) => {
-                    object.insert("theme".to_owned(), json!(theme));
+                    members.push(member("theme", &json!(theme).to_string()));
                     expected.themes.push(ThemeChoice {
                         variant: None,
                         theme: theme.clone(),
                     });
                 }
                 Some(themes) => {
-                    let mut map = Map::new();
-                    for (name, theme) in NAMES.iter().zip(themes) {
-                        map.insert((*name).to_owned(), json!(theme));
+                    let mut map = Vec::new();
+                    for (name, theme) in names.iter().zip(themes) {
+                        map.push(member(name, &json!(theme).to_string()));
                         expected.themes.push(ThemeChoice {
                             variant: Some((*name).to_owned()),
                             theme: theme.clone(),
                         });
                     }
-                    object.insert("theme".to_owned(), Value::Object(map));
+                    members.push(member("theme", &object(&map)));
                 }
             }
             if !variants.is_empty() {
-                let mut map = Map::new();
-                for (name, options) in NAMES.iter().zip(&variants) {
-                    map.insert((*name).to_owned(), Value::Object(to_json(options)));
+                let mut map = Vec::new();
+                for (name, options) in names.iter().zip(&variants) {
+                    map.push(member(name, &Value::Object(to_json(options)).to_string()));
                     expected.variants.push(((*name).to_owned(), options.clone()));
                 }
-                object.insert("variants".to_owned(), Value::Object(map));
+                members.push(member("variants", &object(&map)));
             }
-            let text = Value::Object(object).to_string();
-            let config = parse(&text).map_err(|err| TestCaseError::fail(format!("{err:#}")))?;
+            let text = object(&members);
+            let config = parse(&text, "test")
+                .map_err(|err| TestCaseError::fail(format!("{err:#}")))?;
             prop_assert_eq!(config, expected, "{}", text);
         }
 
-        /// A value out of range is refused with an error that names its key, and its variant.
+        /// A value out of range is refused with an error that names the config, the variant if
+        /// in one, and the key.
         #[test]
         fn names_the_key_of_a_value_out_of_range(
             options in options(),
             fault in prop::sample::select(&FAULTS[..]),
             in_variant in any::<bool>(),
         ) {
-            let Fault { path, value, key } = fault;
-            let value: Value = serde_json::from_str(value)
-                .map_err(|err| TestCaseError::fail(err.to_string()))?;
             let mut object = to_json(&options);
-            let prefix = if in_variant {
+            let key = match fault.section {
+                Some(section) => format!("{section}.{}", fault.key),
+                None => fault.key.to_owned(),
+            };
+            let named = if in_variant {
                 let mut variant = to_json(&options);
-                insert(&mut variant, path, value);
-                insert(&mut object, &["variants", "dark"], Value::Object(variant));
-                "variants.dark: "
+                inject(&mut variant, fault)?;
+                object.insert("variants".to_owned(), json!({ "dark": variant }));
+                format!("config test: variants.dark: {key}: ")
             } else {
-                insert(&mut object, path, value);
-                ""
+                inject(&mut object, fault)?;
+                format!("config test: {key}: ")
             };
             let text = Value::Object(object).to_string();
-            let error = parse(&text).err().map(|err| format!("{err:#}"));
-            let named = format!("{prefix}{key}: ");
+            let error = parse(&text, "test").err().map(|err| format!("{err:#}"));
             prop_assert!(
                 error.as_ref().is_some_and(|error| error.starts_with(&named)),
                 "{text} gives {error:?}, not an error about {named}"

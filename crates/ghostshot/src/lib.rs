@@ -425,11 +425,7 @@ fn replay(output: &[u8], size: Option<Size>, setup: &Setup) -> eyre::Result<Grid
     if size.is_none() && output.is_empty() {
         eyre::bail!("the input is empty; give a screen size with --size to render a blank one");
     }
-    // The line feed that ends the last line would scroll the first row off the screen.
-    let output = output
-        .strip_suffix(b"\r\n")
-        .or_else(|| output.strip_suffix(b"\n"))
-        .unwrap_or(output);
+    let output = without_final_line_feed(output);
     let size = size.map_or_else(|| size::guess(output, setup), Ok)?;
     let Size { cols, rows } = size;
     let pixels = u64::from(cols)
@@ -445,6 +441,15 @@ fn replay(output: &[u8], size: Option<Size>, setup: &Setup) -> eyre::Result<Grid
         eyre::bail!("the output changes the terminal's size, which a screenshot cannot follow");
     }
     terminal.grid()
+}
+
+/// `output` without the line feed that ends its last line, which would scroll the first row off
+/// the screen.
+fn without_final_line_feed(output: &[u8]) -> &[u8] {
+    output
+        .strip_suffix(b"\r\n")
+        .or_else(|| output.strip_suffix(b"\n"))
+        .unwrap_or(output)
 }
 
 #[cfg(test)]

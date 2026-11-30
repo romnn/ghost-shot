@@ -3,5 +3,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|output: &[u8]| {
-    let _accepted = ghostshot::fuzz::guess(output);
+    let _guessed = ghostshot::fuzz::guess(output);
 });
