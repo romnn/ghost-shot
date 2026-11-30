@@ -143,7 +143,7 @@ fn refuses_variants_without_distinct_names() -> eyre::Result<()> {
                 "--theme",
                 "Light=Catppuccin Latte",
             ],
-            "two --theme variants are named Light",
+            "two theme variants are named Light",
         ),
         (
             "unknown",
@@ -188,6 +188,210 @@ fn reads_a_theme_file() -> eyre::Result<()> {
         pixel(&pixels, width, 45, 45),
         some(eq([0xd0, 0xd7, 0xde, 255]))
     );
+    Ok(())
+}
+
+/// Writes `json` to a config file named after `name` and returns its path.
+fn config(name: &str, json: &str) -> eyre::Result<String> {
+    let path = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.json"));
+    std::fs::write(&path, json)?;
+    path.to_str().map(str::to_owned).ok_or_eyre("path")
+}
+
+/// Renders with `args` and returns the image, failing with ghostshot's error when it wrote none.
+fn render(name: &str, args: &[&str]) -> eyre::Result<Vec<u8>> {
+    let (output, image) = ghostshot(name, args, b"\x1b[31mred\x1b[0m text\n")?;
+    image.ok_or_else(|| eyre::eyre!("{name}: {}", String::from_utf8_lossy(&output.stderr)))
+}
+
+/// A preset is the same as giving its options as flags, and a flag wins over it.
+#[googletest::test]
+fn applies_presets_under_the_flags() -> eyre::Result<()> {
+    let full = render("full", &["-", "-c", "full"])?;
+    let flags = render(
+        "full-flags",
+        &[
+            "-",
+            "--window",
+            "--border.radius",
+            "8",
+            "--border.width",
+            "1",
+            "--shadow.blur",
+            "24",
+            "--shadow.y",
+            "12",
+            "--margin",
+            "50,60,70,60",
+            "--font",
+            "jetbrains-mono",
+        ],
+    )?;
+    expect_that!(full, eq(&flags));
+
+    // `--window=false` and `--margin 0` undo the preset's.
+    let undone = render(
+        "full-undone",
+        &[
+            "-",
+            "-c",
+            "full",
+            "--window=false",
+            "--margin",
+            "0",
+            "--shadow.blur",
+            "0",
+        ],
+    )?;
+    let plain = render(
+        "full-undone-flags",
+        &[
+            "-",
+            "--border.radius",
+            "8",
+            "--border.width",
+            "1",
+            "--shadow.y",
+            "12",
+            "--font",
+            "jetbrains-mono",
+        ],
+    )?;
+    expect_that!(undone, eq(&plain));
+    Ok(())
+}
+
+/// A config's themes keep the file's order, and a variant overrides single options of the
+/// config's for its own image.
+#[googletest::test]
+fn applies_variant_options_to_their_image() -> eyre::Result<()> {
+    let path = config(
+        "variants",
+        r##"{
+            "theme": { "light": "Catppuccin Latte", "dark": "Catppuccin Mocha" },
+            "margin": 10,
+            "shadow": { "blur": 4, "color": "#00000080" },
+            "variants": { "Dark": { "shadow": { "color": "#ff000080" } } }
+        }"##,
+    )?;
+    let light = render("config-variants", &["-", "-c", &path])?;
+    let dark_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("config-variants-dark.png");
+    let dark = std::fs::read(&dark_path)?;
+    std::fs::remove_file(&dark_path)?;
+
+    // The first theme in the file is written to --output, with the config's shadow.
+    let expected_light = render(
+        "config-variants-light-flags",
+        &[
+            "-",
+            "--theme",
+            "Catppuccin Latte",
+            "-m",
+            "10",
+            "--shadow.blur",
+            "4",
+            "--shadow.color",
+            "#00000080",
+        ],
+    )?;
+    expect_that!(light, eq(&expected_light));
+    // The dark image keeps the config's blur and takes its variant's color.
+    let expected_dark = render(
+        "config-variants-dark-flags",
+        &[
+            "-",
+            "--theme",
+            "Catppuccin Mocha",
+            "-m",
+            "10",
+            "--shadow.blur",
+            "4",
+            "--shadow.color",
+            "#ff000080",
+        ],
+    )?;
+    expect_that!(dark, eq(&expected_dark));
+    Ok(())
+}
+
+/// A font given on the command line replaces the config's whole, file and all.
+#[googletest::test]
+fn replaces_a_configs_font_with_the_flags() -> eyre::Result<()> {
+    let path = config(
+        "font",
+        r#"{ "font": { "file": "missing.ttf", "size": 20 } }"#,
+    )?;
+    let image = render(
+        "config-font",
+        &["-", "-c", &path, "--font.family", "JetBrains Mono"],
+    )?;
+    let flags = render(
+        "config-font-flags",
+        &["-", "--font", "jetbrains-mono", "--font.size", "20"],
+    )?;
+    expect_that!(image, eq(&flags));
+    Ok(())
+}
+
+/// freeze's own presets load as they are, and keys ghostshot does not know are refused.
+#[googletest::test]
+fn reads_freeze_configs() -> eyre::Result<()> {
+    // freeze 0.2.2's configurations/base.json.
+    let freeze = config(
+        "freeze-base",
+        r##"{
+            "window": false,
+            "theme": "charm",
+            "border": { "radius": 0, "width": 0, "color": "#515151" },
+            "shadow": { "blur": 0, "x": 0, "y": 0 },
+            "padding": [20, 40, 20, 20],
+            "margin": "0",
+            "background": "#171717",
+            "font": { "family": "JetBrains Mono", "size": 14, "ligatures": true },
+            "line_height": 1.2
+        }"##,
+    )?;
+    let image = render("freeze-base", &["-", "-c", &freeze])?;
+    let flags = render(
+        "freeze-base-flags",
+        &[
+            "-",
+            "-p",
+            "20,40,20,20",
+            "-b",
+            "#171717",
+            "--font",
+            "jetbrains-mono",
+        ],
+    )?;
+    expect_that!(image, eq(&flags));
+
+    for (name, json, message) in [
+        (
+            "misspelled",
+            r#"{ "line-height": 1.5 }"#,
+            "unknown field `line-height`",
+        ),
+        (
+            "out-of-range",
+            r#"{ "shadow": { "blur": 99 } }"#,
+            "shadow.blur",
+        ),
+        (
+            "unused-variant",
+            r#"{ "theme": { "dark": "Catppuccin Mocha" }, "variants": { "lihgt": {} } }"#,
+            "variants.lihgt is not the name of a theme variant",
+        ),
+    ] {
+        let path = config(name, json)?;
+        let (output, image) = ghostshot(name, &["-", "-c", &path], b"text\n")?;
+        expect_that!(image, none(), "{name}");
+        expect_that!(
+            String::from_utf8(output.stderr)?,
+            contains_substring(message),
+            "{name}"
+        );
+    }
     Ok(())
 }
 
