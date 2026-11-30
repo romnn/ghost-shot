@@ -11,9 +11,11 @@ vars:
     ZIG_SHA256_AARCH64: a1546d5646eb184437918d6635ca6b762a0e889eac09cef720ee7a1ed3fe7795
     # ziglang.org asks automated downloads to use its community mirrors and may refuse them, so
     # the mirrors come first; the checksum decides which download is used.
+    # spellcheck:ignore-block
     ZIG_SOURCES: >-
         https://pkg.hexops.org/zig https://zig.linus.dev/zig https://zig.squirl.dev
         https://ziglang.org/download/{{.ZIG_VERSION}}
+
     # cargo-about writes the Rust dependencies' licenses that each release archive carries.
     CARGO_ABOUT_VERSION: "0.9.3"
     CARGO_ABOUT_SHA256_X86_64: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
