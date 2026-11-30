@@ -24,6 +24,9 @@ skrifa.workspace = true
 swash.workspace = true
 tiny-skia.workspace = true
 
+[target.'cfg(target_env = "musl")'.dependencies]
+mimalloc.workspace = true
+
 [dev-dependencies]
 googletest.workspace = true
 png.workspace = true

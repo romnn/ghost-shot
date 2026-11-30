@@ -20,6 +20,7 @@ color-eyre = "0.6.5"
 googletest = "0.14.2"
 humantime = "2.4.0"
 indoc = "2.0.8"
+mimalloc = "0.1.52"
 png = "0.18.1"
 resvg = { version = "0.49.0", default-features = false, features = ["raster-images"] }
 portable-pty = "0.9.0"

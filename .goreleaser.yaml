@@ -1,0 +1,80 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+version: 2
+dist: goreleaser-dist
+
+builds:
+    - id: &bin ghostshot
+      builder: rust
+      binary: *bin
+      tool: cargo
+      command: zigbuild
+      targets:
+          - x86_64-unknown-linux-musl
+          - aarch64-unknown-linux-musl
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+          - x86_64-pc-windows-gnu
+          - aarch64-pc-windows-gnullvm
+      flags: ["--release", "--package=ghostshot"]
+
+archives:
+    - id: *bin
+      ids: [*bin]
+      formats: ["tar.gz"]
+      name_template: "{{ .Binary }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+      # The binary carries Ghostty's code, the fonts and the theme collection, whose licenses
+      # require their notices to travel with it.
+      files:
+          - LICENSE-MIT
+          - LICENSE-APACHE
+          - src: licenses/Ghostty-LICENSE.txt
+            dst: licenses
+            strip_parent: true
+          - src: crates/ghostshot/fonts/*.txt
+            dst: licenses/fonts
+            strip_parent: true
+          - src: crates/ghostshot/themes/LICENSE
+            dst: licenses/themes
+            strip_parent: true
+      format_overrides:
+          - goos: windows
+            formats: ["zip"]
+
+checksum:
+    name_template: "checksums.txt"
+
+changelog:
+    use: github
+    filters:
+        exclude: ["^ci:", "^docs:", "^test:"]
+
+homebrew_casks:
+    - name: *bin
+      ids: [*bin]
+      description: "Screenshots of terminal output, rendered by Ghostty's terminal core."
+      custom_block: |
+          os macos: "darwin", linux: "linux"
+
+          postflight_steps do
+            on_macos do
+              if_path_exists "/usr/bin/xattr" do
+                run "/usr/bin/xattr",
+                    args:         ["-dr", "com.apple.quarantine", "{{ `{{staged_path}}` }}/ghostshot"],
+                    must_succeed: false
+              end
+            end
+          end
+      directory: Casks
+      commit_author:
+          name: romnn
+          email: contact@romnn.com
+      repository:
+          owner: romnn
+          name: homebrew-tap
+          branch: main
+          token: "{{ .Env.TAP_GITHUB_TOKEN }}"
+          pull_request:
+              enabled: false
+
+release:
+    draft: false
