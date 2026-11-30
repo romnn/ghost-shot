@@ -221,7 +221,7 @@ tasks:
                 "https://github.com/EmbarkStudios/cargo-about/releases/download/{{.CARGO_ABOUT_VERSION}}/${about}.tar.gz";
                 echo "${about_sha}  /tmp/about.tar.gz" | sha256sum -c --quiet; tar -xzf
                 /tmp/about.tar.gz -C /opt; git config --global --add safe.directory "$(pwd)";
-                "/opt/${about}/cargo-about" generate --locked about.hbs -o
+                mkdir -p target; "/opt/${about}/cargo-about" generate --locked about.hbs -o
                 target/THIRD-PARTY-LICENSES.txt; goreleaser {{.GORELEASER_ARGS}}'
 
     build:goreleaser:
