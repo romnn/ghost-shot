@@ -461,33 +461,24 @@ fn color_bitmap_pixels(face: &Face, size: f32, id: GlyphId) -> Option<u64> {
         .find_by_nearest_ppem(ppem(size), id)?;
     let font = skrifa::FontRef::from_index(&face.data, 0).ok()?;
     let glyph = skrifa::GlyphId::new(u32::from(id));
-    let Dimensions { width, height } = skrifa::bitmap::BitmapStrikes::new(&font)
+    let skrifa_strike = skrifa::bitmap::BitmapStrikes::new(&font)
         .iter()
-        .find(|candidate| round(candidate.ppem()) == i32::from(strike.ppem()))
-        .and_then(|strike| strike.get(glyph))
-        .map(|bitmap| Dimensions {
-            width: bitmap.width,
-            height: bitmap.height,
-        })
-        .or_else(|| sbix_alias_size(&font, strike.ppem(), glyph))?;
+        .find(|candidate| round(candidate.ppem()) == i32::from(strike.ppem()))?;
+    let bitmap = skrifa_strike
+        .get(glyph)
+        .or_else(|| skrifa_strike.get(sbix_alias(&font, strike.ppem(), glyph)?))?;
+    let (width, height) = (bitmap.width, bitmap.height);
     let scale = size / f32::from(strike.ppem());
     let resized = |length: u32| u64::try_from(round(float(length) * scale)).unwrap_or(u64::MAX);
     Some(u64::from(width) * u64::from(height) + resized(width) * resized(height))
 }
 
-/// A bitmap's width and height in pixels.
-struct Dimensions {
-    width: u32,
-    height: u32,
-}
-
-/// The size of the PNG an `sbix` glyph's `dupe` record points at, which swash follows and skrifa
-/// does not.
-fn sbix_alias_size(
+/// The glyph an `sbix` glyph's `dupe` record points at, which swash follows and skrifa does not.
+fn sbix_alias(
     font: &skrifa::FontRef<'_>,
     ppem: u16,
     glyph: skrifa::GlyphId,
-) -> Option<Dimensions> {
+) -> Option<skrifa::GlyphId> {
     let sbix = font.sbix().ok()?;
     let strike = sbix
         .strikes()
@@ -501,19 +492,9 @@ fn sbix_alias_size(
     let &[high, low, ..] = alias.data() else {
         return None;
     };
-    let target = skrifa::GlyphId::new(u32::from(u16::from_be_bytes([high, low])));
-    let png = strike.glyph_data(target).ok()??;
-    // A PNG's IHDR chunk holds its width and height after the 16 bytes of signature and chunk
-    // header.
-    let dimension = |at: usize| {
-        Some(u32::from_be_bytes(
-            png.data().get(at..at + 4)?.try_into().ok()?,
-        ))
-    };
-    Some(Dimensions {
-        width: dimension(16)?,
-        height: dimension(20)?,
-    })
+    Some(skrifa::GlyphId::new(u32::from(u16::from_be_bytes([
+        high, low,
+    ]))))
 }
 
 /// The whole pixels an outline within `bounds` covers once rasterized, its edges rounded outward.
