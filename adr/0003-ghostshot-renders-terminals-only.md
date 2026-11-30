@@ -27,4 +27,4 @@ screenshot is not possible, and freeze stays the tool for that.
 
 ## References
 
-- [DESIGN.md](../DESIGN.md) §7 and §12
+- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §7 and §12

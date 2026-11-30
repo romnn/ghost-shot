@@ -42,4 +42,4 @@ Ligatures stay unsupported: every cell is shaped on its own.
 
 - `crates/ghostshot/fonts/`, `crates/ghostshot/src/font.rs`
 - [ADR 1](0001-ghostshot-is-licensed-mit-or-apache-2-0.md)
-- [DESIGN.md](../DESIGN.md) §2 (R8) and §7
+- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §2 (R8) and §7

@@ -30,4 +30,4 @@ cargo-fc's cross-target lint builds Ghostty with Zig for each target, too.
 ## References
 
 - `mise.toml`, `.github/workflows/test.yaml`, `.github/workflows/lint.yaml`
-- [DESIGN.md](../DESIGN.md) §5
+- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §5

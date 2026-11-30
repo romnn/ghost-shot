@@ -51,7 +51,8 @@ same input always gives the same bytes.
   [freeze](https://github.com/charmbracelet/freeze) does, or recordings of a session, which
   [VHS](https://github.com/charmbracelet/vhs) does.
 
-[DESIGN.md](DESIGN.md) has the requirements, the command line and the decisions behind them.
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how it works, and [adr/](adr) records the decisions
+behind it.
 
 ## Install
 

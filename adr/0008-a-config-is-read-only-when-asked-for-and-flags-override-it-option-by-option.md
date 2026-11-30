@@ -33,4 +33,4 @@ Every image loads its own fonts, since a variant may change the font or its size
 ## References
 
 - `crates/ghostshot/src/config.rs`, `crates/ghostshot/src/options.rs`
-- [DESIGN.md](../DESIGN.md) §7
+- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §7
