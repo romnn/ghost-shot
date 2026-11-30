@@ -31,7 +31,6 @@ Inputs:
 
 - R1. An ANSI file or standard input (only when the input is `-`), a command run in a PTY at a
   fixed size (`--execute`), or a command driven by a scenario.
-- R2. A code file, syntax-highlighted, as freeze does (`--language`).
 
 Terminal semantics, all from libghostty-vt:
 
@@ -62,13 +61,12 @@ Rendering:
 - R9. Box drawing, block elements and other line-art code points drawn procedurally, as Ghostty
   does, so lines join across cells at any line height.
 - R10. freeze's window: background, padding, margin, macOS-style controls, border width, color and
-  radius, drop shadow (blur, offset, color with alpha), line numbers, width and height, line
-  height, line range, wrap.
+  radius, drop shadow (blur, offset, color with alpha), width and height, line height.
 - R11. Transparency done right: everything outside the window and its shadow is exactly
   `(0,0,0,0)`, compositing is premultiplied with correct rounding, and the shadow's color and
   alpha are options a variant can set, so a light image has no gray halo. The default has no
   shadow.
-- R12. PNG, SVG and WebP output.
+- R12. PNG and SVG output.
 
 Running programs:
 
@@ -106,8 +104,7 @@ input ─┬─ file / stdin ────────────┐
 Modules:
 
 - `cli`: flags (freeze-compatible names) and JSON config files merged into one `Options`.
-- `input`: reads files and standard input; `highlight` turns a code file into ANSI with
-  syntect, so code goes through the same terminal as everything else.
+- `input`: reads ANSI files and standard input.
 - `pty`: spawns the command with portable-pty at the size in cells and pixels, pumps output into
   the terminal and the terminal's replies back to the program.
 - `scenario`: parses and runs scenario files (section 7).
@@ -220,7 +217,7 @@ Consequences:
   libraries.
 - **swash** reads font files the caller passes (`FontRef` over bytes, no font discovery),
   rasterizes outlines without hinting, renders COLR and bitmap color glyphs for emoji, shapes
-  grapheme clusters and, for `--font.ligatures`, runs of cells, and gives glyph outlines for SVG.
+  grapheme clusters, and gives glyph outlines for SVG.
 - Rejected: cosmic-text (a layout engine with system font discovery through fontdb, which is the
   wrong default for determinism; a terminal grid needs no layout), ab_glyph or fontdue (no color
   glyphs, no shaping), resvg via SVG (today's indirection, with font resolution in the middle),
@@ -234,22 +231,20 @@ Consequences:
 
 ## 7. CLI, config and scenarios
 
-freeze's flags keep their names and meanings, so switching is replacing the program name in most
-calls:
+ghostshot renders terminals only: no code files, no syntax highlighting, no interactive TUI. The
+freeze flags it does keep, for the window, fonts and input, keep their names and meanings, so
+switching a terminal screenshot is replacing the program name:
 
 | freeze | ghostshot |
 | --- | --- |
 | `[file]`, stdin | same, but stdin only for `-` (never block on a pipe) |
-| `-o --output .svg/.png/.webp` | same |
+| `-o --output .svg/.png` | same |
 | `-x --execute "cmd"` | same, in a PTY of `--size` (default: as wide as needed, freeze's 80 only if asked), no shell unless the string needs one |
 | `-c --config base\|full\|user\|<file>` | same JSON keys and presets; `user` is `~/.config/ghostshot/user.json` |
-| `-l --language`, `-t --theme` (syntax) | `-l --language`; the syntax theme is `--syntax-theme`, because `--theme` is the terminal theme |
-| `-w --wrap`, `--lines start,end`, `--show-line-numbers` | same |
 | `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same; background defaults to the theme's |
 | `-r --border.radius`, `--border.width`, `--border.color` | same |
 | `--shadow.blur`, `--shadow.x`, `--shadow.y` | same, plus `--shadow.color #rrggbbaa` |
-| `--font.family`, `--font.file`, `--font.size`, `--font.ligatures`, `--line-height` | same; `--font.file` takes up to four faces (bold and italic told apart by the font's own style bits) and `--font.fallback` more; `--font.family` names a built-in family only |
-| `-i --interactive` | not planned (open question) |
+| `--font.family`, `--font.file`, `--font.size`, `--line-height` | same; `--font.file` takes up to four faces (bold and italic told apart by the font's own style bits) and `--font.fallback` more; `--font.family` names a built-in family only |
 
 New flags: `--size <cols>x<rows>` (default for files: the widest line and the line count),
 `--theme [<variant>=]<name\|file>` (repeatable), `--scale` (pixels per point, default 2),
@@ -331,8 +326,8 @@ All three install ghostshot through mise and drop freeze (and resvg, the fonts d
    first PNG.
 2. **ANSI file to PNG, freeze's look.** Grid, themes resolved by libghostty, four faces plus
    fallback and built-in JetBrains Mono NL, sprites for line art, grapheme shaping, window,
-   controls, padding, margin, border, background, transparency, shadow with color, line numbers,
-   lines and wrap, kitty images, golden tests. code-review switches; #93 and #94 close.
+   controls, padding, margin, border, background, transparency, shadow with color,
+   kitty images, golden tests. code-review switches; #93 and #94 close.
 3. **Themes and variants.** Ghostty theme parser, the built-in collection, variants with
    overrides, JSON config and presets. cooldown switches.
 4. **PTY and scenarios.** `--execute`, scenarios, query replies, key encoding, settling.
@@ -340,8 +335,6 @@ All three install ghostshot through mise and drop freeze (and resvg, the fonts d
 5. **SVG output.** The same layout as SVG (rects, glyph outlines as paths, images).
 6. **Release.** goreleaser binaries and a Homebrew formula, installed through mise or Homebrew in
    the three repos. Not on crates.io.
-
-Later, beyond v1: WebP output, code files with syntect, `--font.ligatures`, `--interactive`.
 
 ## 11. Decisions
 
@@ -351,15 +344,18 @@ Later, beyond v1: WebP output, code files with syntect, `--font.ligatures`, `--i
 - **Bindings.** libghostty-rs as a git dependency at a pinned commit. ghostshot ships only as a
   CLI, through prebuilt binaries and Homebrew, so crates.io and its ban on git dependencies don't
   matter for now.
-- **Scope of v1.** Terminal rendering with all of freeze's window look, PNG and SVG output.
-  Code-file syntax highlighting and `--interactive` are not in v1.
+- **Scope.** Screenshots of terminals that look as good as Ghostty draws them, images included,
+  with freeze's window look, as PNG and SVG. Not a general freeze replacement: code files,
+  syntax highlighting and an interactive TUI are out of scope.
 - **Default font.** JetBrains Mono NL, four faces embedded, with a symbols fallback, as freeze
   embeds JetBrains Mono.
 
 ## 12. Not planned
 
-A library API for other crates (it would pull Zig into their builds), system font discovery,
-animated output (GIF of a session), and a GPU renderer.
+Code files and syntax highlighting (freeze's `--language`), freeze's interactive TUI, line numbers,
+line ranges and wrapping, WebP output, ligatures, a library API for other crates (it would pull
+Zig into their builds), system font discovery, animated output (GIF of a session), and a GPU
+renderer.
 
 ## 13. Spike results
 
