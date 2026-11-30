@@ -1,15 +1,18 @@
 //! The libghostty-vt terminal: the only module that touches libghostty-vt.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use color_eyre::eyre;
+use libghostty_vt::key::{self, Mods};
 use libghostty_vt::kitty::graphics::ImageFormat;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::render::{
     CellIterator, Colors as RenderColors, ImageIterator, ImageLayer, ImageProtocol, RenderState,
     RowIterator, Snapshot,
 };
+use libghostty_vt::report::{ColorScheme, SizeReportSize};
 use libghostty_vt::screen::CellWide;
 use libghostty_vt::style::{StyleColor, Underline as GhosttyUnderline};
 use libghostty_vt::{color, sys};
@@ -43,6 +46,10 @@ pub struct Terminal {
     size: Size,
     cell_width: u32,
     cell_height: u32,
+    /// Ghostty's palette, which each theme's entries replace.
+    palette: color::Palette,
+    /// The replies to the program's queries, not yet sent to it.
+    replies: Rc<RefCell<Vec<u8>>>,
 }
 
 impl Terminal {
@@ -55,12 +62,7 @@ impl Terminal {
         let Setup {
             cell_width,
             cell_height,
-            colors:
-                Colors {
-                    foreground,
-                    background,
-                    palette,
-                },
+            colors,
         } = *setup;
         let mut inner = libghostty_vt::Terminal::new(cols, rows)?;
         // Images have no size in cells without the cells' size in pixels.
@@ -70,22 +72,105 @@ impl Terminal {
         // A screenshot shows only the screen, so nothing scrolled off it needs keeping; a limit
         // of no bytes turns scrollback off, while one of no lines still keeps a page.
         inner.set_scrollback_max_bytes(Some(0))?;
+        let palette = inner.default_color_palette()?;
+        let mut terminal = Self {
+            inner,
+            size,
+            cell_width,
+            cell_height,
+            palette,
+            replies: Rc::default(),
+        };
+        terminal.set_colors(&colors)?;
+        Ok(terminal)
+    }
+
+    /// Sets the default colors and the palette, keeping any the program set itself.
+    pub fn set_colors(&mut self, colors: &Colors) -> eyre::Result<()> {
+        let Colors {
+            foreground,
+            background,
+            palette,
+        } = *colors;
         // The render state reports default colors only once both are set.
-        inner.set_default_fg_color(Some(ghostty_rgb(foreground)))?;
-        inner.set_default_bg_color(Some(ghostty_rgb(background)))?;
-        let mut defaults = inner.default_color_palette()?;
+        self.inner
+            .set_default_fg_color(Some(ghostty_rgb(foreground)))?;
+        self.inner
+            .set_default_bg_color(Some(ghostty_rgb(background)))?;
+        let mut defaults = self.palette;
         for (index, color) in (0..=u8::MAX).zip(palette) {
             if let Some(color) = color {
                 defaults.set(color::PaletteIndex(index), ghostty_rgb(color));
             }
         }
-        inner.set_default_color_palette(Some(defaults))?;
-        Ok(Self {
-            inner,
-            size,
-            cell_width,
-            cell_height,
-        })
+        self.inner.set_default_color_palette(Some(defaults))?;
+        Ok(())
+    }
+
+    /// Answers a running program's queries as Ghostty does, such as for the cursor position, the
+    /// size in cells and pixels, the modes, colors and the color scheme, for
+    /// [`Terminal::take_replies`] to collect.
+    pub fn answer_queries(&mut self, term: &str) -> eyre::Result<()> {
+        let replies = Rc::clone(&self.replies);
+        self.inner.on_pty_write(move |_, bytes| {
+            replies.borrow_mut().extend_from_slice(bytes);
+        })?;
+        let size = SizeReportSize {
+            rows: self.size.rows,
+            columns: self.size.cols,
+            cell_width: self.cell_width,
+            cell_height: self.cell_height,
+        };
+        self.inner.on_size(move |_| Some(size))?;
+        let background = self.inner.default_bg_color()?.unwrap_or_default();
+        // Ghostty's own rule for a light background.
+        let scheme = if background.perceived_luminance() > 0.5 {
+            ColorScheme::Light
+        } else {
+            ColorScheme::Dark
+        };
+        self.inner.on_color_scheme(move |_| Some(scheme))?;
+        self.inner.set_terminfo_name(term)?;
+        Ok(())
+    }
+
+    /// The replies to the program's queries since the last call.
+    pub fn take_replies(&self) -> Vec<u8> {
+        std::mem::take(&mut *self.replies.borrow_mut())
+    }
+
+    /// Whether the program holds the screen in a synchronized update, drawn only once it ends.
+    pub fn held(&self) -> eyre::Result<bool> {
+        Ok(self.inner.mode(Mode::SYNC_OUTPUT)?)
+    }
+
+    /// The bytes a press of `key` sends, encoded for the modes the program turned on, such as
+    /// application cursor keys or the kitty keyboard protocol.
+    pub fn encode_key(&self, key: &KeyPress) -> eyre::Result<Vec<u8>> {
+        let (code, text) = key_code(&key.name)
+            .ok_or_else(|| eyre::eyre!("ghostshot knows no key named {}", key.name))?;
+        let mut mods = Mods::empty();
+        mods.set(Mods::CTRL, key.ctrl);
+        mods.set(Mods::ALT, key.alt);
+        // An upper-case letter is typed with Shift.
+        let upper = text.is_some_and(char::is_uppercase);
+        mods.set(Mods::SHIFT, key.shift || upper);
+        let mut event = key::Event::new()?;
+        event
+            .set_action(key::Action::Press)
+            .set_key(code)
+            .set_mods(mods);
+        if let Some(text) = text {
+            event.set_unshifted_codepoint(text.to_ascii_lowercase());
+            if !key.ctrl && !key.alt {
+                event.set_utf8(Some(text.to_string()));
+            }
+        }
+        let mut encoder = key::Encoder::new()?;
+        encoder.set_options_from_terminal(&self.inner);
+        let mut bytes = Vec::new();
+        encoder.encode_to_vec(&event, &mut bytes)?;
+        Ok(bytes)
     }
 
     /// Feeds a program's output to the terminal.
@@ -274,6 +359,116 @@ fn to_underline(underline: GhosttyUnderline) -> Underline {
     }
 }
 
+/// A key and the modifiers held with it, by name, such as `down`, `H` or `ctrl+c`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyPress {
+    pub name: String,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+}
+
+/// Whether ghostshot knows a key named `name`.
+pub fn is_key(name: &str) -> bool {
+    key_code(name).is_some()
+}
+
+/// The key named `name`, and the character it types, if any.
+fn key_code(name: &str) -> Option<(key::Key, Option<char>)> {
+    use key::Key;
+    let mut chars = name.chars();
+    if let (Some(ch), None) = (chars.next(), chars.next()) {
+        const LETTERS: [Key; 26] = [
+            Key::A,
+            Key::B,
+            Key::C,
+            Key::D,
+            Key::E,
+            Key::F,
+            Key::G,
+            Key::H,
+            Key::I,
+            Key::J,
+            Key::K,
+            Key::L,
+            Key::M,
+            Key::N,
+            Key::O,
+            Key::P,
+            Key::Q,
+            Key::R,
+            Key::S,
+            Key::T,
+            Key::U,
+            Key::V,
+            Key::W,
+            Key::X,
+            Key::Y,
+            Key::Z,
+        ];
+        const DIGITS: [Key; 10] = [
+            Key::Digit0,
+            Key::Digit1,
+            Key::Digit2,
+            Key::Digit3,
+            Key::Digit4,
+            Key::Digit5,
+            Key::Digit6,
+            Key::Digit7,
+            Key::Digit8,
+            Key::Digit9,
+        ];
+        let code = match ch {
+            'a'..='z' | 'A'..='Z' => LETTERS
+                .get(usize::from(
+                    u8::try_from(ch.to_ascii_lowercase()).ok()? - b'a',
+                ))
+                .copied(),
+            '0'..='9' => DIGITS
+                .get(
+                    ch.to_digit(10)
+                        .and_then(|digit| usize::try_from(digit).ok())?,
+                )
+                .copied(),
+            // Other characters are typed as text, which every keyboard mode passes on.
+            _ if !ch.is_control() => Some(Key::Unidentified),
+            _ => None,
+        };
+        return code.map(|code| (code, Some(ch)));
+    }
+    let code = match name {
+        "up" => Key::ArrowUp,
+        "down" => Key::ArrowDown,
+        "left" => Key::ArrowLeft,
+        "right" => Key::ArrowRight,
+        "enter" | "return" => Key::Enter,
+        "tab" => Key::Tab,
+        "esc" | "escape" => Key::Escape,
+        "backspace" => Key::Backspace,
+        "space" => return Some((Key::Space, Some(' '))),
+        "home" => Key::Home,
+        "end" => Key::End,
+        "pageup" => Key::PageUp,
+        "pagedown" => Key::PageDown,
+        "delete" => Key::Delete,
+        "insert" => Key::Insert,
+        "f1" => Key::F1,
+        "f2" => Key::F2,
+        "f3" => Key::F3,
+        "f4" => Key::F4,
+        "f5" => Key::F5,
+        "f6" => Key::F6,
+        "f7" => Key::F7,
+        "f8" => Key::F8,
+        "f9" => Key::F9,
+        "f10" => Key::F10,
+        "f11" => Key::F11,
+        "f12" => Key::F12,
+        _ => return None,
+    };
+    Some((code, None))
+}
+
 /// Parses a color in Ghostty's syntax, such as `#rrggbb` or an X11 name.
 pub fn parse_color(value: &str) -> eyre::Result<Rgb> {
     Ok(rgb(color::Rgb::parse(value)?))
@@ -314,5 +509,49 @@ fn premultiplied(format: ImageFormat, pixels: &[u8]) -> Vec<u8> {
             .iter()
             .flat_map(|&rgba| premultiply(rgba))
             .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use googletest::prelude::*;
+
+    use super::*;
+
+    fn press(name: &str, ctrl: bool) -> KeyPress {
+        KeyPress {
+            name: name.to_owned(),
+            ctrl,
+            alt: false,
+            shift: false,
+        }
+    }
+
+    /// Keys are encoded for the modes the program turned on.
+    #[googletest::test]
+    fn encodes_keys_for_the_programs_modes() -> eyre::Result<()> {
+        let setup = Setup {
+            cell_width: 10,
+            cell_height: 20,
+            colors: Colors {
+                foreground: Rgb {
+                    r: 255,
+                    g: 255,
+                    b: 255,
+                },
+                background: Rgb { r: 0, g: 0, b: 0 },
+                palette: [None; 256],
+            },
+        };
+        let mut terminal = Terminal::new(Size { cols: 10, rows: 2 }, &setup)?;
+        expect_that!(terminal.encode_key(&press("down", false))?, eq(b"\x1b[B"));
+        expect_that!(terminal.encode_key(&press("H", false))?, eq(b"H"));
+        expect_that!(terminal.encode_key(&press("c", true))?, eq(b"\x03"));
+        expect_that!(terminal.encode_key(&press("enter", false))?, eq(b"\r"));
+
+        // Application cursor keys, as full-screen programs turn on.
+        terminal.write(b"\x1b[?1h");
+        expect_that!(terminal.encode_key(&press("down", false))?, eq(b"\x1bOB"));
+        Ok(())
     }
 }

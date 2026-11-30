@@ -412,6 +412,134 @@ fn reads_freeze_configs() -> eyre::Result<()> {
     Ok(())
 }
 
+/// A command's output, captured until it ends, renders as the same output from a file does.
+#[cfg(unix)]
+#[googletest::test]
+fn captures_a_commands_output() -> eyre::Result<()> {
+    let text = r"\033[1;32mhello\033[0m world\n";
+    let captured = render("execute", &["-x", &format!("printf '{text}'")])?;
+    let (_, file) = ghostshot("execute-file", &["-"], b"\x1b[1;32mhello\x1b[0m world\r\n")?;
+    expect_that!(file, some(eq(&captured)));
+    Ok(())
+}
+
+/// A scenario drives a program that queries the terminal and reads its input, one image per shot
+/// and variant.
+#[cfg(unix)]
+#[googletest::test]
+fn runs_a_scenario() -> eyre::Result<()> {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("scenario");
+    std::fs::create_dir_all(&dir)?;
+    let app = dir.join("app.sh");
+    // The program waits for the device attributes reply before it draws, as many programs do.
+    std::fs::write(
+        &app,
+        "printf '\\033[c'\n\
+         IFS= read -rsd c reply\n\
+         printf 'ready %s\\r\\n' \"${reply#?[}\"\n\
+         while IFS= read -r line; do printf 'got: %s\\r\\n' \"$line\"; done\n",
+    )?;
+    let scenario = dir.join("scenario.txt");
+    std::fs::write(
+        &scenario,
+        "wait \"ready\"\ntype \"hello\\r\"\nwait \"got: hello\"\nshot one\nkey w o enter\nshot two\n",
+    )?;
+    let output = Command::new(env!("CARGO_BIN_EXE_ghostshot"))
+        .args(["-x", &format!("bash {}", app.display()), "--size", "30x4"])
+        .args(["--scenario".as_ref(), scenario.as_os_str()])
+        .args([
+            "--theme",
+            "dark=Catppuccin Mocha",
+            "--theme",
+            "light=Catppuccin Latte",
+        ])
+        .args(["-o".as_ref(), dir.join("shot.png").as_os_str()])
+        .output()?;
+    expect_that!(
+        output.status.success(),
+        eq(true),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // Each shot writes its own image and its variant's, as the screen was at the shot.
+    for (name, screen, theme) in [
+        (
+            "one",
+            "ready ?62;22\r\nhello\r\ngot: hello",
+            "Catppuccin Mocha",
+        ),
+        (
+            "one-light",
+            "ready ?62;22\r\nhello\r\ngot: hello",
+            "Catppuccin Latte",
+        ),
+        // The fifth line scrolls the first off the four rows.
+        ("two", "got: hello\r\nwo\r\ngot: wo", "Catppuccin Mocha"),
+    ] {
+        let image = std::fs::read(dir.join(format!("{name}.png")))?;
+        let args = ["-", "--size", "30x4", "--theme", theme];
+        let (_, expected) = ghostshot(&format!("scenario-{name}"), &args, screen.as_bytes())?;
+        expect_that!(expected, some(eq(&image)), "{name}");
+    }
+    Ok(())
+}
+
+/// A program that never settles or never ends stops at the timeout; this one waits for input.
+#[googletest::test]
+fn stops_at_the_timeout() -> eyre::Result<()> {
+    let command = format!("{:?} -", env!("CARGO_BIN_EXE_ghostshot"));
+    let args = ["-x", &command, "--size", "20x2", "--timeout", "1s"];
+    let (output, image) = ghostshot("timeout", &args, b"")?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("did not settle within the 1s timeout")
+    );
+    Ok(())
+}
+
+/// A command's screen is captured in Windows' pseudo-console as elsewhere.
+#[googletest::test]
+fn captures_a_commands_screen() -> eyre::Result<()> {
+    let command = format!("{:?} --version", env!("CARGO_BIN_EXE_ghostshot"));
+    let (output, image) = ghostshot("version", &["-x", &command, "--size", "30x3"], b"")?;
+    expect_that!(
+        image,
+        some(anything()),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+/// Shots that would write the same file, here `a-light.png` twice, are refused before the
+/// command starts.
+#[googletest::test]
+fn refuses_shots_that_collide() -> eyre::Result<()> {
+    let scenario = Path::new(env!("CARGO_TARGET_TMPDIR")).join("collide.txt");
+    std::fs::write(&scenario, "shot a\nshot A-light\n")?;
+    let args = [
+        "-x",
+        "no-such-command",
+        "--size",
+        "20x2",
+        "--scenario",
+        scenario.to_str().ok_or_eyre("path")?,
+        "--theme",
+        "Catppuccin Mocha",
+        "--theme",
+        "light=Catppuccin Latte",
+    ];
+    let (output, image) = ghostshot("collide", &args, b"")?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("would write")
+    );
+    Ok(())
+}
+
 /// A decoded PNG's RGBA pixels and its width.
 fn decode(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info()?;

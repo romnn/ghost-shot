@@ -1,6 +1,8 @@
 //! The command line, with freeze's names for the window, font and input flags.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use clap::{ArgAction, Parser};
 use color_eyre::eyre;
@@ -9,6 +11,7 @@ use crate::font;
 use crate::grid::Rgb;
 use crate::options::{self, Options, Typeface};
 use crate::render::{Rgba, Sides};
+use crate::scenario;
 
 /// Renders terminal output to a PNG, drawn by Ghostty's terminal core in freeze's window.
 ///
@@ -17,7 +20,30 @@ use crate::render::{Rgba, Sides};
 #[command(version)]
 pub struct Cli {
     /// The ANSI file to render, or `-` to read standard input.
-    pub input: PathBuf,
+    #[arg(required_unless_present = "execute", conflicts_with = "execute")]
+    pub input: Option<PathBuf>,
+
+    /// A command to run in a terminal and capture, split into words as a shell does, but run
+    /// without one; without `--size`, it must end and write lines of text.
+    #[arg(short = 'x', long, value_name = "COMMAND")]
+    pub execute: Option<String>,
+
+    /// A scenario of waits, keys and shots that drives `--execute`, one shot per image.
+    #[arg(long, value_name = "FILE", requires_all = ["execute", "size"])]
+    pub scenario: Option<PathBuf>,
+
+    /// An environment variable for `--execute`, as `NAME=VALUE`; repeatable. `TERM` is
+    /// `xterm-256color` and `COLORTERM` `truecolor` unless given.
+    #[arg(long, value_name = "NAME=VALUE", value_parser = parse_env)]
+    pub env: Vec<(OsString, OsString)>,
+
+    /// The directory `--execute` runs in; the current one by default.
+    #[arg(long, value_name = "DIR", requires = "execute")]
+    pub cwd: Option<PathBuf>,
+
+    /// How long `--execute` may take, waits and settling included, such as `30s`.
+    #[arg(long, value_name = "DURATION", default_value = "30s", value_parser = parse_timeout)]
+    pub timeout: Duration,
 
     /// Where to write the PNG.
     #[arg(short, long, default_value = "ghostshot.png")]
@@ -208,7 +234,7 @@ pub fn shots<'a>(themes: &'a [ThemeChoice], output: &Path) -> eyre::Result<Vec<S
         theme: Some(&first.theme),
         output: output.to_owned(),
     }];
-    if let Some(variant) = first.variant.as_deref().filter(|name| !is_variant(name)) {
+    if let Some(variant) = first.variant.as_deref().filter(|name| !is_name(name)) {
         eyre::bail!("{}", not_a_variant(variant));
     }
     for choice in others {
@@ -220,7 +246,7 @@ pub fn shots<'a>(themes: &'a [ThemeChoice], output: &Path) -> eyre::Result<Vec<S
                 choice.theme
             );
         };
-        if !is_variant(variant) {
+        if !is_name(variant) {
             eyre::bail!("{}", not_a_variant(variant));
         }
         // Names that differ only in case collide on a case-insensitive file system.
@@ -274,8 +300,9 @@ pub struct Size {
     pub rows: u16,
 }
 
-/// Whether `name` is a variant name: letters, digits, `-` and `_`, so that it fits in a file name.
-fn is_variant(name: &str) -> bool {
+/// Whether `name` is a variant or shot name: letters, digits, `-` and `_`, so that it fits in a
+/// file name.
+pub fn is_name(name: &str) -> bool {
     !name.is_empty()
         && name
             .chars()
@@ -290,7 +317,7 @@ fn not_a_variant(name: &str) -> String {
 /// variant name is given as `x=<theme>`.
 fn parse_theme(value: &str) -> Result<ThemeChoice, String> {
     let choice = match value.split_once('=') {
-        Some((variant, theme)) if is_variant(variant) => ThemeChoice {
+        Some((variant, theme)) if is_name(variant) => ThemeChoice {
             variant: Some(variant.to_owned()),
             theme: theme.to_owned(),
         },
@@ -320,6 +347,17 @@ fn parse_size(value: &str) -> Result<Size, String> {
 
 /// The largest terminal size in cells.
 pub const MAX_CELLS: u16 = 1000;
+
+fn parse_env(value: &str) -> Result<(OsString, OsString), String> {
+    match value.split_once('=') {
+        Some((name, value)) if !name.is_empty() => Ok((name.into(), value.into())),
+        _ => Err(format!("expected NAME=VALUE, not {value}")),
+    }
+}
+
+fn parse_timeout(value: &str) -> Result<Duration, String> {
+    scenario::duration(value).map_err(|err| err.to_string())
+}
 
 fn parse_number(value: &str, valid: fn(f32) -> Result<f32, String>) -> Result<f32, String> {
     let number = value

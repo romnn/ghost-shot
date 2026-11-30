@@ -57,12 +57,11 @@ same input always gives the same bytes.
 > ghostshot has no release yet, and its command line may still change.
 
 Works today: ANSI files and standard input to PNG, in freeze's window, with built-in fonts,
-terminal themes and freeze's config files. Planned, in order:
+terminal themes and freeze's config files, and commands run in a terminal and driven by a
+scenario. Planned, in order:
 
-1. [Run a command in a PTY](https://github.com/romnn/ghostshot/issues/3), driven by a scenario of
-   waits, keys and shots.
-2. [SVG output](https://github.com/romnn/ghostshot/issues/4).
-3. [Prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
+1. [SVG output](https://github.com/romnn/ghostshot/issues/4).
+2. [Prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
 
 [DESIGN.md](DESIGN.md) has the requirements, the command line and the decisions behind them.
 
@@ -122,13 +121,18 @@ Unicode placeholder cells, as review-tui and ratatui-image send them
 <summary>All options</summary>
 
 ```text
-Usage: ghostshot [OPTIONS] <INPUT>
+Usage: ghostshot [OPTIONS] <INPUT|--execute <COMMAND>>
 
 Arguments:
   <INPUT>  The ANSI file to render, or `-` to read standard input
 
 Options:
   -o, --output <OUTPUT>                 Where to write the PNG [default: ghostshot.png]
+  -x, --execute <COMMAND>               A command to run in a terminal and capture
+      --scenario <FILE>                 Waits, keys and shots that drive `--execute`
+      --env <NAME=VALUE>                An environment variable for `--execute`
+      --cwd <DIR>                       The directory `--execute` runs in
+      --timeout <DURATION>              How long `--execute` may take [default: 30s]
   -c, --config <CONFIG>                 A config: the preset `base` or `full`, `user`, or a file
       --size <COLSxROWS>                The terminal's size in cells, such as `80x24`
       --theme <[VARIANT=]THEME>         A theme from Ghostty's collection or a theme file
@@ -160,6 +164,34 @@ Options:
 `ghostshot --help` gives the full descriptions.
 
 </details>
+
+## Run a command
+
+`--execute` runs a command in a terminal and captures it, answering its queries as Ghostty does.
+Without `--size`, the command must end and write lines of text, which are measured as a file's are:
+
+```bash
+ghostshot -x "cooldown check --color always" -o outdated.png
+```
+
+With `--size`, ghostshot captures the screen once it holds still for 500 ms. A `--scenario` drives
+the program first, and each `shot` writes an image next to `-o`, here `overview.png` and
+`healthcheck.png`:
+
+```text
+wait "Services"     # until the screen shows the text
+type "-----"        # text, as typed
+shot overview
+key down down H     # named keys, encoded for the program's keyboard mode
+shot healthcheck
+```
+
+```bash
+ghostshot -x "micromux --config demo.yaml" --size 146x22 --scenario docs.scenario -o docs/out.png
+```
+
+`TERM` is `xterm-256color` and `COLORTERM` `truecolor`; `--env` sets more. The command is split into
+words as a shell does but run without one, so shell syntax needs `sh -c "…"`.
 
 ## Themes
 
