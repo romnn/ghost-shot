@@ -10,9 +10,16 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+clap.workspace = true
+color-eyre.workspace = true
 libghostty-vt.workspace = true
+skrifa.workspace = true
 swash.workspace = true
 tiny-skia.workspace = true
+
+[dev-dependencies]
+googletest.workspace = true
+png.workspace = true
 
 [lints]
 workspace = true

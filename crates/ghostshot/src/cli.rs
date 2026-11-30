@@ -1,0 +1,284 @@
+//! The command line, with freeze's names for the window, font and input flags.
+
+use std::ops::RangeInclusive;
+use std::path::PathBuf;
+
+use clap::Parser;
+
+use crate::grid::Rgb;
+use crate::render::{Border, Frame, Rgba, Shadow, Sides};
+
+/// Renders terminal output to a PNG, drawn by Ghostty's terminal core in freeze's window.
+#[derive(Debug, Parser)]
+#[command(version)]
+pub struct Cli {
+    /// The ANSI file to render, or `-` to read standard input.
+    pub input: PathBuf,
+
+    /// Where to write the PNG.
+    #[arg(short, long, default_value = "ghostshot.png")]
+    pub output: PathBuf,
+
+    /// The terminal's size in cells, such as `80x24`; by default the widest line and the number
+    /// of lines.
+    #[arg(long, value_name = "COLSxROWS", value_parser = parse_size)]
+    pub size: Option<Size>,
+
+    /// The terminal's background and the window's color, such as `#1e1e2e`; Ghostty's `#282c34`
+    /// by default.
+    #[arg(short, long, value_parser = parse_rgb)]
+    pub background: Option<Rgb>,
+
+    /// Transparent space around the window in points: all sides, `vertical,horizontal`, or
+    /// `top,right,bottom,left`.
+    #[arg(short, long, default_value = "0", value_parser = parse_sides)]
+    pub margin: Sides,
+
+    /// Space between the window's edge and the text in points, given like `--margin`.
+    #[arg(short, long, default_value = "20", value_parser = parse_sides)]
+    pub padding: Sides,
+
+    /// Draws macOS-style window controls.
+    #[arg(long)]
+    pub window: bool,
+
+    /// The image's width in points, margin included, which crops or pads the screen.
+    #[arg(short = 'W', long, value_parser = parse_length)]
+    pub width: Option<f32>,
+
+    /// The image's height in points, margin included, which crops or pads the screen.
+    #[arg(short = 'H', long, value_parser = parse_length)]
+    pub height: Option<f32>,
+
+    /// The window's corner radius in points.
+    #[arg(short = 'r', long = "border.radius", default_value_t = 0.0, value_parser = parse_length)]
+    pub border_radius: f32,
+
+    /// The window border's width in points.
+    #[arg(long = "border.width", default_value_t = 0.0, value_parser = parse_length)]
+    pub border_width: f32,
+
+    /// The window border's color.
+    #[arg(long = "border.color", default_value = "#515151", value_parser = parse_rgb)]
+    pub border_color: Rgb,
+
+    /// The shadow's blur, the standard deviation of a Gaussian in points; no shadow when it and
+    /// the offsets are zero.
+    #[arg(long = "shadow.blur", default_value_t = 0.0, value_parser = parse_blur)]
+    pub shadow_blur: f32,
+
+    /// The shadow's horizontal offset in points.
+    #[arg(
+        long = "shadow.x",
+        default_value_t = 0.0,
+        allow_negative_numbers = true,
+        value_parser = parse_offset
+    )]
+    pub shadow_x: f32,
+
+    /// The shadow's vertical offset in points.
+    #[arg(
+        long = "shadow.y",
+        default_value_t = 0.0,
+        allow_negative_numbers = true,
+        value_parser = parse_offset
+    )]
+    pub shadow_y: f32,
+
+    /// The shadow's color, `#rrggbb` or with alpha as `#rrggbbaa`.
+    #[arg(long = "shadow.color", default_value = "#000000", value_parser = parse_rgba)]
+    pub shadow_color: Rgba,
+
+    /// The built-in font family to draw text with.
+    #[arg(long = "font.family", default_value = "JetBrains Mono")]
+    pub font_family: String,
+
+    /// A font file to draw text with instead of the built-in family, repeated for up to four
+    /// faces: regular, bold, italic and bold italic, told apart by their own style.
+    #[arg(long = "font.file")]
+    pub font_files: Vec<PathBuf>,
+
+    /// A font file for characters the family lacks, such as CJK or emoji; repeatable, tried in
+    /// order.
+    #[arg(long = "font.fallback")]
+    pub font_fallbacks: Vec<PathBuf>,
+
+    /// The font size in points.
+    #[arg(long = "font.size", default_value_t = 14.0, value_parser = parse_font_size)]
+    pub font_size: f32,
+
+    /// The cell height relative to the font size.
+    #[arg(long = "line-height", default_value_t = 1.2, value_parser = parse_line_height)]
+    pub line_height: f32,
+
+    /// The pixels per point.
+    #[arg(long, default_value_t = 2.0, value_parser = parse_scale)]
+    pub scale: f32,
+
+    /// Draws characters no font has a glyph for as blanks instead of failing.
+    #[arg(long)]
+    pub allow_missing_glyphs: bool,
+}
+
+impl Cli {
+    /// The window and the space around it.
+    pub fn frame(&self) -> Frame {
+        Frame {
+            scale: self.scale,
+            margin: self.margin,
+            padding: self.padding,
+            controls: self.window,
+            width: self.width,
+            height: self.height,
+            border: Border {
+                radius: self.border_radius,
+                width: self.border_width,
+                color: self.border_color,
+            },
+            shadow: Shadow {
+                blur: self.shadow_blur,
+                x: self.shadow_x,
+                y: self.shadow_y,
+                color: self.shadow_color,
+            },
+        }
+    }
+}
+
+/// A terminal size in cells.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+}
+
+fn parse_size(value: &str) -> Result<Size, String> {
+    let error =
+        || format!("expected COLSxROWS, each from 1 to {MAX_CELLS}, such as 80x24, not {value}");
+    let (cols, rows) = value.split_once('x').ok_or_else(error)?;
+    let (Ok(cols), Ok(rows)) = (cols.parse(), rows.parse()) else {
+        return Err(error());
+    };
+    if !(1..=MAX_CELLS).contains(&cols) || !(1..=MAX_CELLS).contains(&rows) {
+        return Err(error());
+    }
+    Ok(Size { cols, rows })
+}
+
+/// The largest length in points, which keeps every image size within 32 bits of pixels.
+const MAX_LENGTH: f32 = 10_000.0;
+
+/// The largest terminal size in cells.
+pub const MAX_CELLS: u16 = 1000;
+
+fn parse_length(value: &str) -> Result<f32, String> {
+    parse_number(value, 0.0..=MAX_LENGTH)
+}
+
+fn parse_offset(value: &str) -> Result<f32, String> {
+    parse_number(value, -MAX_LENGTH..=MAX_LENGTH)
+}
+
+/// A blur wider than this takes more memory than any shadow needs.
+fn parse_blur(value: &str) -> Result<f32, String> {
+    parse_number(value, 0.0..=50.0)
+}
+
+fn parse_font_size(value: &str) -> Result<f32, String> {
+    parse_positive(value, 1000.0)
+}
+
+fn parse_line_height(value: &str) -> Result<f32, String> {
+    parse_positive(value, 10.0)
+}
+
+fn parse_scale(value: &str) -> Result<f32, String> {
+    parse_positive(value, 16.0)
+}
+
+fn parse_positive(value: &str, max: f32) -> Result<f32, String> {
+    match parse_number(value, 0.0..=max)? {
+        0.0 => Err(format!("expected a number above 0, not {value}")),
+        number => Ok(number),
+    }
+}
+
+fn parse_number(value: &str, range: RangeInclusive<f32>) -> Result<f32, String> {
+    match value.parse::<f32>() {
+        Ok(number) if range.contains(&number) => Ok(number),
+        _ => Err(format!(
+            "expected a number from {} to {}, not {value}",
+            range.start(),
+            range.end()
+        )),
+    }
+}
+
+fn parse_sides(value: &str) -> Result<Sides, String> {
+    let lengths = value
+        .split(',')
+        .map(|length| match length.trim().parse::<f32>() {
+            Ok(length) if (0.0..=MAX_LENGTH).contains(&length) => Ok(length),
+            _ => Err(format!("{length} is not a length in points")),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    match *lengths.as_slice() {
+        [all] => Ok(Sides {
+            top: all,
+            right: all,
+            bottom: all,
+            left: all,
+        }),
+        [vertical, horizontal] => Ok(Sides {
+            top: vertical,
+            right: horizontal,
+            bottom: vertical,
+            left: horizontal,
+        }),
+        [top, right, bottom, left] => Ok(Sides {
+            top,
+            right,
+            bottom,
+            left,
+        }),
+        _ => Err(format!(
+            "expected 1, 2 or 4 comma-separated lengths, not {}",
+            lengths.len()
+        )),
+    }
+}
+
+fn parse_rgb(value: &str) -> Result<Rgb, String> {
+    match *parse_hex(value)? {
+        [r, g, b] => Ok(Rgb { r, g, b }),
+        _ => Err(format!("expected a color as #rrggbb, not {value}")),
+    }
+}
+
+fn parse_rgba(value: &str) -> Result<Rgba, String> {
+    match *parse_hex(value)? {
+        [r, g, b] => Ok(Rgba { r, g, b, a: 255 }),
+        [r, g, b, a] => Ok(Rgba { r, g, b, a }),
+        _ => Err(format!(
+            "expected a color as #rrggbb or #rrggbbaa, not {value}"
+        )),
+    }
+}
+
+/// The bytes of a `#`-prefixed hexadecimal color.
+fn parse_hex(value: &str) -> Result<Vec<u8>, String> {
+    let error = || format!("expected a hexadecimal color such as #1e1e2e, not {value}");
+    let digits = value.strip_prefix('#').ok_or_else(error)?;
+    if digits.len() % 2 != 0 || !digits.is_ascii() {
+        return Err(error());
+    }
+    (0..digits.len())
+        .step_by(2)
+        .map(|at| {
+            digits
+                .get(at..at + 2)
+                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+                .ok_or_else(error)
+        })
+        .collect()
+}
