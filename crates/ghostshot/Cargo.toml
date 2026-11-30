@@ -27,6 +27,7 @@ tiny-skia.workspace = true
 [dev-dependencies]
 googletest.workspace = true
 png.workspace = true
+proptest.workspace = true
 resvg.workspace = true
 
 [lints]

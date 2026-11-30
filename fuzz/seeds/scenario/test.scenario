@@ -1,0 +1,6 @@
+wait "ready"
+type "hello\r"
+wait "got: hello"
+shot one
+key w o enter
+shot two

@@ -67,6 +67,32 @@ tasks:
                 curl -fsSL -o crates/ghostshot/themes/LICENSE \
                     "https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/{{.RELEASE}}/LICENSE"
 
+    # cargo-fuzz builds for the triple its own binary was built for unless told otherwise, which
+    # for mise's build of it is musl, so the tasks pass the host's.
+    # They turn AddressSanitizer off: ghostshot has no unsafe code and the Zig library is not
+    # instrumented, while the sanitizer slows the renderer tenfold and its memory grows with every
+    # terminal until libFuzzer stops for running out of it (fuzz/README.md).
+    fuzz:*:
+        desc: "fuzz a target from fuzz/, such as fuzz:replay; pass libFuzzer's options after --"
+        dir: fuzz
+        vars:
+            FUZZ_TARGET: "{{index .MATCH 0}}"
+            FUZZ_TARGET_TRIPLE:
+                sh: "rustc -vV | sed -n 's/^host: //p'"
+        cmds:
+            - mkdir -p corpus/{{.FUZZ_TARGET}}
+            - cargo fuzz run --sanitizer none --target {{.FUZZ_TARGET_TRIPLE}} {{.FUZZ_TARGET}}
+              corpus/{{.FUZZ_TARGET}} seeds/{{.FUZZ_TARGET}} -- {{.CLI_ARGS}}
+
+    fuzz:build:
+        desc: "build every fuzz target"
+        dir: fuzz
+        vars:
+            FUZZ_TARGET_TRIPLE:
+                sh: "rustc -vV | sed -n 's/^host: //p'"
+        cmds:
+            - cargo fuzz build --sanitizer none --target {{.FUZZ_TARGET_TRIPLE}} {{.CLI_ARGS}}
+
     lint:actions:
         desc: "lint GitHub Actions workflows"
         cmds:

@@ -18,7 +18,7 @@ pub enum Typeface {
 
 /// Options that a config, a variant or the command line sets; those left `None` keep the value
 /// from before.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Options {
     pub window: Option<bool>,
     pub padding: Option<Sides>,
@@ -42,7 +42,7 @@ pub struct Options {
 }
 
 /// Everything an image is drawn with.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub frame: Frame,
     /// The terminal's background, or the theme's when `None`.
@@ -279,4 +279,135 @@ fn parse_hex(value: &str) -> Result<Vec<u8>, String> {
                 .ok_or_else(error)
         })
         .collect()
+}
+
+/// Generated options for property tests, every value one the parsers accept.
+#[cfg(test)]
+pub mod strategy {
+    use std::path::PathBuf;
+
+    use proptest::option;
+    use proptest::prelude::*;
+
+    use super::{Options, Typeface};
+    use crate::grid::Rgb;
+    use crate::render::{Rgba, Sides};
+
+    /// Options that set any of their values, each in its valid range.
+    pub fn options() -> BoxedStrategy<Options> {
+        let frame = (
+            any::<Option<bool>>(),
+            option::of(sides()),
+            option::of(sides()),
+            option::of(rgb()),
+            option::of(length()),
+            option::of(length()),
+        );
+        let decoration = (
+            option::of(length()),
+            option::of(length()),
+            option::of(rgb()),
+            option::of(quarters(0..=200)),
+            option::of(offset()),
+            option::of(offset()),
+            option::of(rgba()),
+        );
+        let font = (
+            option::of(typeface()),
+            option::of(quarters(1..=400)),
+            option::of(quarters(1..=40)),
+        );
+        (frame, decoration, font)
+            .prop_map(
+                |(
+                    (window, padding, margin, background, width, height),
+                    (
+                        border_radius,
+                        border_width,
+                        border_color,
+                        shadow_blur,
+                        shadow_x,
+                        shadow_y,
+                        shadow_color,
+                    ),
+                    (typeface, font_size, line_height),
+                )| Options {
+                    window,
+                    padding,
+                    margin,
+                    background,
+                    width,
+                    height,
+                    border_radius,
+                    border_width,
+                    border_color,
+                    shadow_blur,
+                    shadow_x,
+                    shadow_y,
+                    shadow_color,
+                    typeface,
+                    font_size,
+                    line_height,
+                },
+            )
+            .boxed()
+    }
+
+    /// Quarters of a point in `range`, which every format writes exactly.
+    fn quarters(range: std::ops::RangeInclusive<i16>) -> impl Strategy<Value = f32> {
+        range.prop_map(|quarters| f32::from(quarters) / 4.0)
+    }
+
+    /// A length, often zero, which leaves an image's width or height automatic.
+    fn length() -> impl Strategy<Value = f32> {
+        prop_oneof![Just(0.0), quarters(1..=400)]
+    }
+
+    fn offset() -> impl Strategy<Value = f32> {
+        quarters(-400..=400)
+    }
+
+    /// Sides given as one length, two, or four.
+    fn sides() -> impl Strategy<Value = Sides> {
+        prop_oneof![
+            length().prop_map(|all| Sides {
+                top: all,
+                right: all,
+                bottom: all,
+                left: all,
+            }),
+            (length(), length()).prop_map(|(vertical, horizontal)| Sides {
+                top: vertical,
+                right: horizontal,
+                bottom: vertical,
+                left: horizontal,
+            }),
+            (length(), length(), length(), length()).prop_map(|(top, right, bottom, left)| {
+                Sides {
+                    top,
+                    right,
+                    bottom,
+                    left,
+                }
+            }),
+        ]
+    }
+
+    fn rgb() -> impl Strategy<Value = Rgb> {
+        any::<[u8; 3]>().prop_map(|[r, g, b]| Rgb { r, g, b })
+    }
+
+    fn rgba() -> impl Strategy<Value = Rgba> {
+        any::<[u8; 4]>().prop_map(|[r, g, b, a]| Rgba { r, g, b, a })
+    }
+
+    /// A built-in family by one of its names, or up to four font files.
+    fn typeface() -> impl Strategy<Value = Typeface> {
+        prop_oneof![
+            prop::sample::select(vec!["geist-mono", "JetBrains Mono", "ibm-plex-mono"])
+                .prop_map(|family| Typeface::Family(family.to_owned())),
+            prop::collection::vec("[a-z]{1,6}\\.ttf", 1..=4)
+                .prop_map(|files| Typeface::Files(files.into_iter().map(PathBuf::from).collect())),
+        ]
+    }
 }

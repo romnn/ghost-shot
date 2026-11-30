@@ -1,0 +1,5 @@
+# cargo-fuzz needs nightly for `-Z sanitizer`, and this crate is its own workspace in its own
+# directory, so it pins nightly here while the repository builds on stable. rustup installs it on
+# first use.
+[toolchain]
+channel = "nightly"

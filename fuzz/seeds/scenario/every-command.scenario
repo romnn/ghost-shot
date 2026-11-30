@@ -1,0 +1,9 @@
+# a scenario
+wait "Services" # until shown
+type "a\"b"
+key down ctrl+c alt+shift+x H f12 space
+
+settle
+send "\e[<0;32;12M\x07\t\n\\"
+sleep 1s500ms
+shot health-check
