@@ -4,7 +4,8 @@
 
 <p align="center">
     <a href="#status">Status</a> · <a href="#install">Install</a> ·
-    <a href="#example">Example</a> · <a href="#compared-to-freeze">Compared to freeze</a>
+    <a href="#example">Example</a> · <a href="#fonts">Fonts</a> ·
+    <a href="#compared-to-freeze">Compared to freeze</a>
 </p>
 
 <p align="center">
@@ -57,13 +58,12 @@ same input always gives the same bytes.
 Works today: ANSI files and standard input to PNG, in freeze's window, with built-in fonts. Planned,
 in order:
 
-1. [Built-in coding fonts](https://github.com/romnn/ghostshot/issues/6) chosen with `--font`.
-2. [Terminal themes](https://github.com/romnn/ghostshot/issues/2): Ghostty theme files, a built-in
+1. [Terminal themes](https://github.com/romnn/ghostshot/issues/2): Ghostty theme files, a built-in
    collection, light and dark images in one run.
-3. [Run a command in a PTY](https://github.com/romnn/ghostshot/issues/3), driven by a scenario of
+2. [Run a command in a PTY](https://github.com/romnn/ghostshot/issues/3), driven by a scenario of
    waits, keys and shots.
-4. [SVG output](https://github.com/romnn/ghostshot/issues/4).
-5. [Prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
+3. [SVG output](https://github.com/romnn/ghostshot/issues/4).
+4. [Prebuilt binaries and a Homebrew formula](https://github.com/romnn/ghostshot/issues/5).
 
 [DESIGN.md](DESIGN.md) has the requirements, the command line and the decisions behind them.
 
@@ -84,8 +84,7 @@ cargo install --locked --path crates/ghostshot
 It needs a recent stable Rust, [mise](https://mise.jdx.dev) (or Zig 0.17 on `PATH`), git and
 network. The first build clones Ghostty and compiles it with Zig, which takes a minute or two and
 about 0.7 GB under `target/`. The binary, installed as `~/.cargo/bin/ghostshot`, needs no shared
-libraries beyond the C runtime, and no fonts: JetBrains Mono NL and DejaVu Sans Mono, for the symbols
-JetBrains Mono lacks, are built in.
+libraries beyond the C runtime, and no fonts: the [built-in fonts](#fonts) cover the default output.
 
 ## Example
 
@@ -145,8 +144,11 @@ Options:
       --shadow.x <SHADOW_X>             The shadow's horizontal offset in points [default: 0]
       --shadow.y <SHADOW_Y>             The shadow's vertical offset in points [default: 0]
       --shadow.color <SHADOW_COLOR>     The shadow's color, `#rrggbb` or `#rrggbbaa`
-      --font.family <FONT_FAMILY>       The built-in font family [default: "JetBrains Mono"]
-      --font.file <FONT_FILES>          Up to four font files to draw text with instead
+      --font <FAMILY|FILE>              The font to draw text with: a built-in family, geist-mono
+                                        (the default), jetbrains-mono, ibm-plex-mono or
+                                        source-code-pro; or up to four font files
+      --font.family <FAMILY>            freeze's name for a built-in family
+      --font.file <FILE>                freeze's name for a font file
       --font.fallback <FONT_FALLBACKS>  A font file for characters the family lacks
       --font.size <FONT_SIZE>           The font size in points [default: 14]
       --line-height <LINE_HEIGHT>       The cell height relative to the font size [default: 1.2]
@@ -157,6 +159,33 @@ Options:
 `ghostshot --help` gives the full descriptions.
 
 </details>
+
+## Fonts
+
+Four coding families are built in, under the SIL Open Font License 1.1. Pick one with `--font`:
+
+<div align="center">
+
+| `--font`                 | Family                                                           |
+| ------------------------ | ---------------------------------------------------------------- |
+| `geist-mono` (default)   | [Geist Mono](https://github.com/vercel/geist-font) 1.9.2          |
+| `jetbrains-mono`         | [JetBrains Mono NL](https://github.com/JetBrains/JetBrainsMono) 2.304 |
+| `ibm-plex-mono`          | [IBM Plex Mono](https://github.com/IBM/plex) 2.5.0                |
+| `source-code-pro`        | [Source Code Pro](https://github.com/adobe-fonts/source-code-pro) 2.042 |
+
+</div>
+
+```bash
+ghostshot styles.ansi --font ibm-plex-mono -o styles.png
+
+# Your own font: up to four files of one family, told apart by their own style
+ghostshot styles.ansi --font Iosevka-Regular.ttf --font Iosevka-Bold.ttf -o styles.png
+```
+
+JetBrains Mono and [DejaVu Sans Mono](https://dejavu-fonts.github.io) are the fallbacks for
+symbols a family lacks, and `--font.fallback` adds more, such as a CJK or color emoji font. A character no font has
+fails the run unless `--allow-missing-glyphs` draws it blank. The fonts' licenses are in
+[`crates/ghostshot/fonts/`](crates/ghostshot/fonts).
 
 ## Compared to freeze
 
@@ -179,7 +208,8 @@ It fixes what freeze 0.2.2 gets wrong:
 - **`\e[39m`, the default foreground.** freeze ignores it, so a color runs on, as `default` stays
   red above. libghostty-vt honors it.
 - **One font file.** freeze embeds a single `--font.file`, so its PNG draws italic in the regular
-  face. ghostshot takes regular, bold, italic and bold italic faces, and fallback fonts.
+  face. ghostshot takes regular, bold, italic and bold italic faces, and fallback fonts;
+  freeze's `--font.family` and `--font.file` still work.
 - **Line art.** Box drawing, blocks, braille and powerline separators are drawn to fill their cells,
   so lines join at any line height; only the diagonals `╱╲╳` narrow where they cross a cell corner.
 - **No images.** freeze has no kitty graphics.

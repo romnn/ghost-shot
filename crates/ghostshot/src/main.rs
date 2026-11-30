@@ -60,8 +60,7 @@ fn screenshot(cli: &Cli) -> eyre::Result<Vec<u8>> {
     terminal::install_png_decoder()?;
     let output = read(&cli.input)?;
     let fonts = Fonts::load(&FontOptions {
-        family: &cli.font_family,
-        files: &cli.font_files,
+        typeface: cli.typeface(),
         fallbacks: &cli.font_fallbacks,
         size: cli.font_size * cli.scale,
     })?;

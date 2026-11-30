@@ -56,8 +56,9 @@ Themes:
 Rendering:
 
 - R8. Pinned font files only, never system fonts: regular, bold, italic and bold-italic faces, and
-  fallback files for glyphs the family lacks. JetBrains Mono NL and a symbols fallback are built
-  in, so the default output needs no installed font.
+  fallback files for glyphs the family lacks. Four coding families (Geist Mono by default,
+  JetBrains Mono NL, IBM Plex Mono, Source Code Pro) and a symbols fallback are built in, so the
+  default output needs no installed font.
 - R9. Box drawing, block elements and other line-art code points drawn procedurally, as Ghostty
   does, so lines join across cells at any line height.
 - R10. freeze's window: background, padding, margin, macOS-style controls, border width, color and
@@ -244,7 +245,7 @@ switching a terminal screenshot is replacing the program name:
 | `-b --background`, `-m --margin`, `-p --padding`, `--window`, `-W --width`, `-H --height` | same, in points; background defaults to the theme's, padding to 20 on every side                                                                                              |
 | `-r --border.radius`, `--border.width`, `--border.color`                                  | same                                                                                                                                                                          |
 | `--shadow.blur`, `--shadow.x`, `--shadow.y`                                               | same, plus `--shadow.color #rrggbbaa`                                                                                                                                         |
-| `--font.family`, `--font.file`, `--font.size`, `--line-height`                            | same; `--font.file` takes up to four faces (bold and italic told apart by the font's own style bits) and `--font.fallback` more; `--font.family` names a built-in family only |
+| `--font.family`, `--font.file`, `--font.size`, `--line-height`                            | `--font` takes a built-in family's name or up to four font files (bold and italic told apart by the font's own style bits); freeze's two flags keep their meanings; `--font.fallback` adds fonts |
 
 New flags: `--size <cols>x<rows>` (default for files: the widest line and the line count, for
 lines of text with colors, styles and links; output that moves the cursor or shows images needs
@@ -348,9 +349,11 @@ The settled decisions are recorded in [adr/](adr):
 - [ADR 3](adr/0003-ghostshot-renders-terminals-only.md): terminals only, without code files,
   syntax highlighting or an interactive TUI.
 - [ADR 4](adr/0004-jetbrains-mono-nl-is-the-built-in-default-font.md): JetBrains Mono NL
-  embedded as the default font.
+  embedded as the default font; superseded by ADR 6.
 - [ADR 5](adr/0005-zig-is-a-build-requirement-and-libghostty-vt-links-statically.md): Zig is a
   build requirement; libghostty-vt links statically.
+- [ADR 6](adr/0006-built-in-coding-fonts-are-chosen-with-font-and-geist-mono-is-the-default.md):
+  four built-in coding families chosen with `--font`, Geist Mono by default.
 
 ## 12. Not planned
 

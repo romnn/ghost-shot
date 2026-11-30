@@ -1,6 +1,8 @@
 # 4. JetBrains Mono NL is the built-in default font
 
-**Status:** accepted · **Date:** 2026-11-30
+**Status:** superseded by
+[ADR 6](0006-built-in-coding-fonts-are-chosen-with-font-and-geist-mono-is-the-default.md) ·
+**Date:** 2026-11-30
 
 ## Context
 

@@ -245,6 +245,59 @@ fn shapes_canonically_equivalent_clusters() -> eyre::Result<()> {
     Ok(())
 }
 
+/// Each built-in family draws text in its own look, and freeze's `--font.family` finds one by
+/// its display name.
+#[googletest::test]
+fn draws_with_each_built_in_family() -> eyre::Result<()> {
+    let text = b"\x1b[1mbold\x1b[0m \x1b[3mitalic\x1b[0m plain\n";
+    let mut images = Vec::new();
+    for family in [
+        "geist-mono",
+        "jetbrains-mono",
+        "ibm-plex-mono",
+        "source-code-pro",
+    ] {
+        let (output, image) = ghostshot(family, &["-", "--font", family], text)?;
+        let image = image
+            .ok_or_else(|| eyre::eyre!("{family}: {}", String::from_utf8_lossy(&output.stderr)))?;
+        expect_that!(
+            images.contains(&image),
+            eq(false),
+            "{family} looks like another family"
+        );
+        images.push(image);
+    }
+
+    let (_, freeze) = ghostshot(
+        "freeze-name",
+        &["-", "--font.family", "JetBrains Mono"],
+        text,
+    )?;
+    expect_that!(freeze.as_ref(), some(eq(&images[1])));
+
+    // freeze's file wins over its family name, which only labels it.
+    let plex = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/IBMPlexMono-Regular.ttf");
+    let (_, file) = ghostshot("file", &["-", "--font", plex], text)?;
+    let args = ["-", "--font.family", "JetBrains Mono", "--font.file", plex];
+    let (_, labeled) = ghostshot("labeled-file", &args, text)?;
+    expect_that!(labeled, some(eq(file.as_ref().ok_or_eyre("no image")?)));
+    Ok(())
+}
+
+/// Terminal symbols that Geist Mono lacks, such as powerline's branch, come from the built-in
+/// fallbacks.
+#[googletest::test]
+fn draws_terminal_symbols_the_default_family_lacks() -> eyre::Result<()> {
+    let (output, image) = ghostshot("symbols", &["-"], "\u{e0a0} main ⋮ ␛\n".as_bytes())?;
+    expect_that!(
+        image,
+        some(anything()),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
 /// A single font file draws every style, even when it is not a regular face.
 #[googletest::test]
 fn takes_a_single_italic_font_file() -> eyre::Result<()> {

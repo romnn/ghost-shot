@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use color_eyre::eyre::{self, WrapErr as _};
+
+use crate::cli::Typeface;
 use skrifa::raw::TableProvider as _;
 use swash::scale::image::{Content, Image};
 use swash::scale::{Render, ScaleContext, Scaler, Source, StrikeWith};
@@ -15,18 +17,75 @@ use swash::text::{Codepoint, Script};
 use swash::zeno::{Bounds, Format};
 use swash::{FontRef, GlyphId};
 
-/// The built-in family's four faces, the variant without ligatures, and the built-in fallback for
-/// symbols the family lacks.
-const JETBRAINS_MONO: [&[u8]; 4] = [
-    include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf"),
-    include_bytes!("../fonts/JetBrainsMonoNL-Bold.ttf"),
-    include_bytes!("../fonts/JetBrainsMonoNL-Italic.ttf"),
-    include_bytes!("../fonts/JetBrainsMonoNL-BoldItalic.ttf"),
-];
-const DEJAVU_SANS_MONO: &[u8] = include_bytes!("../fonts/DejaVuSansMono.ttf");
+/// A family built into the binary: its names, the first being the one `--font` lists, and its
+/// regular, bold, italic and bold-italic faces.
+struct Family {
+    names: &'static [&'static str],
+    faces: [&'static [u8]; 4],
+}
 
-/// The names `--font.family` accepts for the built-in family, compared ignoring case.
-const BUILT_IN_FAMILY: [&str; 2] = ["JetBrains Mono", "JetBrains Mono NL"];
+/// The built-in families, the default first.
+const FAMILIES: [Family; 4] = [
+    Family {
+        names: &["geist-mono"],
+        faces: [
+            include_bytes!("../fonts/GeistMono-Regular.ttf"),
+            include_bytes!("../fonts/GeistMono-Bold.ttf"),
+            include_bytes!("../fonts/GeistMono-Italic.ttf"),
+            include_bytes!("../fonts/GeistMono-BoldItalic.ttf"),
+        ],
+    },
+    // The variant without ligatures, since every cell is shaped on its own.
+    Family {
+        names: &["jetbrains-mono", "jetbrains-mono-nl"],
+        faces: [
+            include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf"),
+            include_bytes!("../fonts/JetBrainsMonoNL-Bold.ttf"),
+            include_bytes!("../fonts/JetBrainsMonoNL-Italic.ttf"),
+            include_bytes!("../fonts/JetBrainsMonoNL-BoldItalic.ttf"),
+        ],
+    },
+    Family {
+        names: &["ibm-plex-mono"],
+        faces: [
+            include_bytes!("../fonts/IBMPlexMono-Regular.ttf"),
+            include_bytes!("../fonts/IBMPlexMono-Bold.ttf"),
+            include_bytes!("../fonts/IBMPlexMono-Italic.ttf"),
+            include_bytes!("../fonts/IBMPlexMono-BoldItalic.ttf"),
+        ],
+    },
+    Family {
+        names: &["source-code-pro"],
+        faces: [
+            include_bytes!("../fonts/SourceCodePro-Regular.ttf"),
+            include_bytes!("../fonts/SourceCodePro-Bold.ttf"),
+            include_bytes!("../fonts/SourceCodePro-It.ttf"),
+            include_bytes!("../fonts/SourceCodePro-BoldIt.ttf"),
+        ],
+    },
+];
+
+/// The fallbacks for symbols a family lacks, always tried last: the regular face of
+/// `jetbrains-mono`, which has powerline and other terminal symbols that not every family has,
+/// then `DejaVuSansMono.ttf`, for the rest.
+const FALLBACKS: [&[u8]; 2] = [
+    include_bytes!("../fonts/JetBrainsMonoNL-Regular.ttf"),
+    include_bytes!("../fonts/DejaVuSansMono.ttf"),
+];
+
+/// Whether `name` names a built-in family.
+pub fn is_family(name: &str) -> bool {
+    built_in(name).is_some()
+}
+
+/// The built-in family `name` names, ignoring case and taking spaces for dashes, so that freeze's
+/// `--font.family "JetBrains Mono"` finds `jetbrains-mono`.
+fn built_in(name: &str) -> Option<&'static Family> {
+    let name = name.to_lowercase().replace(' ', "-");
+    FAMILIES
+        .iter()
+        .find(|family| family.names.contains(&name.as_str()))
+}
 
 /// One face of a font file.
 #[derive(Clone)]
@@ -63,9 +122,7 @@ pub struct Fonts {
 
 /// The fonts to load, as the command line gives them.
 pub struct FontOptions<'a> {
-    pub family: &'a str,
-    /// Up to four faces of one family, which replace the built-in family.
-    pub files: &'a [PathBuf],
+    pub typeface: Typeface<'a>,
     /// Fonts for characters the family lacks, tried in order before the built-in fallback.
     pub fallbacks: &'a [PathBuf],
     /// The font size in pixels.
@@ -90,30 +147,28 @@ pub struct Metrics {
 impl Fonts {
     /// Loads the fonts the options name.
     pub fn load(options: &FontOptions<'_>) -> eyre::Result<Self> {
-        let mut faces = if options.files.is_empty() {
-            if !BUILT_IN_FAMILY
-                .iter()
-                .any(|name| name.eq_ignore_ascii_case(options.family))
-            {
-                eyre::bail!(
-                    "--font.family names a built-in family, which is only \"JetBrains Mono\"; \
-                     give other fonts with --font.file"
-                );
-            }
-            JETBRAINS_MONO
+        let mut faces = match options.typeface {
+            Typeface::Family(name) => built_in(name)
+                .ok_or_else(|| {
+                    eyre::eyre!(
+                        "there is no built-in font family {name}; they are {}",
+                        FAMILIES
+                            .map(|family| family.names.first().copied().unwrap_or_default())
+                            .join(", ")
+                    )
+                })?
+                .faces
                 .into_iter()
-                .map(|data| Face::new(Rc::from(data), "the built-in font"))
-                .collect::<eyre::Result<Vec<_>>>()?
-        } else {
-            family(options.files)?
+                .map(|data| Face::new(Rc::from(data), name))
+                .collect::<eyre::Result<Vec<_>>>()?,
+            Typeface::Files(files) => family(files)?,
         };
         for path in options.fallbacks {
             faces.push(load(path)?);
         }
-        faces.push(Face::new(
-            Rc::from(DEJAVU_SANS_MONO),
-            "the built-in fallback",
-        )?);
+        for data in FALLBACKS {
+            faces.push(Face::new(Rc::from(data), "a built-in fallback")?);
+        }
         Ok(Self {
             faces,
             size: options.size,
@@ -169,7 +224,7 @@ impl Fonts {
 /// bold or italic with regular, which is the first face given when no file is regular.
 fn family(files: &[PathBuf]) -> eyre::Result<Vec<Face>> {
     if files.len() > 4 {
-        eyre::bail!("--font.file takes at most four faces: regular, bold, italic and bold italic");
+        eyre::bail!("--font takes at most four font files: regular, bold, italic and bold italic");
     }
     let mut slots: [Option<Face>; 4] = [None, None, None, None];
     let mut first = None;
@@ -191,7 +246,7 @@ fn family(files: &[PathBuf]) -> eyre::Result<Vec<Face>> {
     let [regular, bold, italic, bold_italic] = slots;
     let regular = regular
         .or(first)
-        .ok_or_else(|| eyre::eyre!("--font.file needs a font file"))?;
+        .ok_or_else(|| eyre::eyre!("--font needs a font file"))?;
     let bold_italic = bold_italic
         .or_else(|| italic.clone())
         .or_else(|| bold.clone())
