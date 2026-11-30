@@ -52,24 +52,11 @@ fn main() -> ExitCode {
     }
 }
 
-/// Renders the output `cli` names once per theme, then writes every image, or none when one
-/// fails.
+/// Renders the output `cli` names once per theme, and writes the images once all have rendered.
 fn screenshots(cli: &Cli) -> eyre::Result<()> {
     // Parsing a color freezes the decoder libghostty-vt uses, so it is installed first.
     terminal::install_png_decoder()?;
     let shots = cli.shots()?;
-    let defaults = Colors {
-        foreground: DEFAULT_FOREGROUND,
-        background: DEFAULT_BACKGROUND,
-        palette: [None; 256],
-    };
-    let themes = shots
-        .iter()
-        .map(|shot| {
-            shot.theme
-                .map_or(Ok(defaults), |theme| theme::load(theme, &defaults))
-        })
-        .collect::<eyre::Result<Vec<_>>>()?;
     let output = read(&cli.input)?;
     let fonts = Fonts::load(&FontOptions {
         typeface: cli.typeface(),
@@ -77,8 +64,17 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
         size: cli.font_size * cli.scale,
     })?;
     let metrics = fonts.metrics(cli.line_height)?;
-    let mut pngs = Vec::with_capacity(shots.len());
-    for mut colors in themes {
+    let defaults = Colors {
+        foreground: DEFAULT_FOREGROUND,
+        background: DEFAULT_BACKGROUND,
+        palette: [None; 256],
+    };
+    let mut images = Vec::with_capacity(shots.len());
+    for shot in &shots {
+        let mut colors = match shot.theme {
+            Some(theme) => theme::load(theme, &defaults)?,
+            None => defaults,
+        };
         if let Some(background) = cli.background {
             colors.background = background;
         }
@@ -96,11 +92,11 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
                 rendered.missing
             );
         }
-        pngs.push(rendered.png);
+        images.push((&shot.output, rendered.png));
     }
-    for (shot, png) in shots.iter().zip(pngs) {
-        std::fs::write(&shot.output, png)
-            .wrap_err_with(|| format!("failed to write {}", shot.output.display()))?;
+    for (path, png) in images {
+        std::fs::write(path, png)
+            .wrap_err_with(|| format!("failed to write {}", path.display()))?;
     }
     Ok(())
 }

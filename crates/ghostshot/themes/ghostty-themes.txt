@@ -20651,7 +20651,8 @@ foreground= #eee4ff
 cursor-color= #ff8fc4
 cursor-text = #171219
 selection-background = #0D2847
-selection-foreground = #eee4ff# theme: iTerm2 Dark Background
+selection-foreground = #eee4ff
+# theme: iTerm2 Dark Background
 palette = 0=#000000
 palette = 1=#c91b00
 palette = 2=#00c200

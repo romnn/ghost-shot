@@ -32,7 +32,7 @@ The binary grows by about 450 KB of themes, updated by moving the release and ch
 `taskfile.yaml` when the Ghostty pin moves.
 Ghostty's themes set only the sixteen base colors, so a capture that needs others, such as a lighter
 gray 240 for a light image, uses a theme file.
-A run writes all its images or, when one fails, none.
+A run renders all its images before writing any, so a theme or input that fails writes nothing.
 
 ## References
 

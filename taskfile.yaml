@@ -61,7 +61,8 @@ tasks:
                 : > "$out"
                 ls "$dir/ghostty" | LC_ALL=C sort | while IFS= read -r name; do
                     printf '# theme: %s\n' "$name" >> "$out"
-                    cat "$dir/ghostty/$name" >> "$out"
+                    # A theme may lack its final line feed, which would join it to the next header.
+                    awk 1 "$dir/ghostty/$name" >> "$out"
                 done
                 curl -fsSL -o crates/ghostshot/themes/LICENSE \
                     "https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/{{.RELEASE}}/LICENSE"

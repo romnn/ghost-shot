@@ -22,34 +22,32 @@ const HEADER: &str = "# theme: ";
 ///
 /// Returns an error when `source` names neither, or the theme does not parse.
 pub fn load(source: &str, defaults: &Colors) -> eyre::Result<Colors> {
-    if let Some(text) = built_in(source) {
-        return parse(text, defaults).wrap_err_with(|| format!("built-in theme {source}"));
+    if let Some(lines) = built_in(source) {
+        return parse(lines, defaults).wrap_err_with(|| format!("built-in theme {source}"));
     }
     let path = Path::new(source);
     let text = std::fs::read_to_string(path).wrap_err_with(|| {
         format!("{source} is neither a built-in theme nor a theme file that can be read")
     })?;
-    parse(&text, defaults).wrap_err_with(|| format!("theme file {}", path.display()))
+    parse(text.lines(), defaults).wrap_err_with(|| format!("theme file {}", path.display()))
 }
 
-/// The text of the built-in theme named exactly `name`.
-fn built_in(name: &str) -> Option<&'static str> {
-    let start = BUILT_IN.find(&format!("{HEADER}{name}\n"))?;
-    let text = BUILT_IN.get(start + HEADER.len() + name.len() + 1..)?;
-    // A header only ever starts a line, and the collection's first line is one.
-    let end = text
-        .find(&format!("\n{HEADER}"))
-        .map_or(text.len(), |end| end + 1);
-    text.get(..end)
+/// The lines of the built-in theme named exactly `name`.
+///
+/// Whole lines are compared, so a checkout that ends lines with CRLF reads the same themes.
+fn built_in(name: &str) -> Option<impl Iterator<Item = &'static str>> {
+    let mut lines = BUILT_IN.lines();
+    lines.find(|line| line.strip_prefix(HEADER) == Some(name))?;
+    Some(lines.take_while(|line| !line.starts_with(HEADER)))
 }
 
-/// Parses a Ghostty theme, `key = value` lines and `#` comments, over `defaults`.
+/// Parses the lines of a Ghostty theme, `key = value` and `#` comments, over `defaults`.
 ///
 /// The cursor and selection keys are accepted for the sake of existing themes, but have no effect,
 /// since a screenshot shows neither.
-fn parse(text: &str, defaults: &Colors) -> eyre::Result<Colors> {
+fn parse<'a>(lines: impl Iterator<Item = &'a str>, defaults: &Colors) -> eyre::Result<Colors> {
     let mut colors = *defaults;
-    for (number, line) in (1..).zip(text.lines()) {
+    for (number, line) in (1..).zip(lines) {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
@@ -107,7 +105,7 @@ mod tests {
             .lines()
             .filter_map(|line| line.strip_prefix(HEADER))
             .collect();
-        expect_that!(names.len(), eq(913));
+        expect_that!(names.len(), eq(914));
         for name in names {
             load(name, &DEFAULTS)?;
         }
@@ -123,6 +121,12 @@ mod tests {
         expect_that!(colors.palette[0], some(eq(hex(0xbc_c0_cc))));
         expect_that!(colors.palette[15], some(eq(hex(0x6c_6f_85))));
         expect_that!(colors.palette[16], none());
+
+        // A theme whose file lacks its final line feed stays apart from the next one.
+        let hazyland = load("hazyland", &DEFAULTS)?;
+        expect_that!(hazyland.background, eq(hex(0x17_12_19)));
+        let next = load("iTerm2 Dark Background", &DEFAULTS)?;
+        expect_that!(next.background, eq(hex(0x00_00_00)));
 
         // The last theme in the collection ends without a header after it.
         let last = BUILT_IN
@@ -140,19 +144,24 @@ mod tests {
     #[googletest::test]
     fn parses_ghostty_theme_syntax() -> eyre::Result<()> {
         let text = "# a comment\n\npalette = 240=#d0d7de\nbackground=white\ncursor-color = #000\n";
-        let colors = parse(text, &DEFAULTS)?;
+        let colors = parse(text.lines(), &DEFAULTS)?;
         expect_that!(colors.palette[240], some(eq(hex(0xd0_d7_de))));
         expect_that!(colors.background, eq(hex(0xff_ff_ff)));
         expect_that!(colors.foreground, eq(DEFAULTS.foreground));
 
-        let error = parse("palette = 0=#000\nbold-color = #fff\n", &DEFAULTS)
+        let error = parse("palette = 0=#000\nbold-color = #fff\n".lines(), &DEFAULTS)
             .err()
             .map(|err| format!("{err:#}"));
         expect_that!(
             error,
-            some(contains_substring("line 2: bold-color is not a theme color"))
+            some(contains_substring(
+                "line 2: bold-color is not a theme color"
+            ))
         );
-        expect_that!(parse("palette = 256=#000\n", &DEFAULTS), err(anything()));
+        expect_that!(
+            parse("palette = 256=#000\n".lines(), &DEFAULTS),
+            err(anything())
+        );
         Ok(())
     }
 }
