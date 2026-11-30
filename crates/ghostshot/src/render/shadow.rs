@@ -2,7 +2,9 @@
 
 use tiny_skia::{FillRule, Mask, Pixmap, PremultipliedColorU8, Transform};
 
-use super::Rgba;
+use color_eyre::eyre::{self, OptionExt as _};
+
+use super::{MAX_PIXELS, Rgba};
 use crate::font::float;
 
 /// A drop shadow in pixels.
@@ -21,23 +23,21 @@ const PASSES: usize = 3;
 ///
 /// The shape is blurred on a canvas larger than the image by the blur's reach on every side, so
 /// the part of the shadow inside the image never depends on where the image's edge cuts it.
-pub fn draw(pixmap: &mut Pixmap, window: &tiny_skia::Path, shadow: &Shadow) {
+pub fn draw(pixmap: &mut Pixmap, window: &tiny_skia::Path, shadow: &Shadow) -> eyre::Result<()> {
     let sizes = box_sizes(shadow.sigma);
     let reach: usize = sizes.iter().map(|size| size / 2).sum();
-    let (Ok(width), Ok(height), Ok(reach_px)) = (
-        usize::try_from(pixmap.width()),
-        usize::try_from(pixmap.height()),
-        u32::try_from(reach),
-    ) else {
-        return;
-    };
+    let width = usize::try_from(pixmap.width())?;
+    let height = usize::try_from(pixmap.height())?;
+    let reach_px = u32::try_from(reach)?;
     let (padded_width, padded_height) = (width + 2 * reach, height + 2 * reach);
-    let Some(mut mask) = Mask::new(
+    if u64::try_from(padded_width * padded_height)? > MAX_PIXELS {
+        eyre::bail!("the shadow's blur reaches over more pixels than ghostshot draws");
+    }
+    let mask = Mask::new(
         pixmap.width() + 2 * reach_px,
         pixmap.height() + 2 * reach_px,
-    ) else {
-        return;
-    };
+    );
+    let mut mask = mask.ok_or_eyre("the shadow has no pixels")?;
     let offset = |by: i32| float(i64::from(by) + i64::from(reach_px));
     mask.fill_path(
         window,
@@ -73,6 +73,7 @@ pub fn draw(pixmap: &mut Pixmap, window: &tiny_skia::Path, shadow: &Shadow) {
             *pixel = color;
         }
     }
+    Ok(())
 }
 
 /// `value * factor / 255`, rounded, for 8-bit values.

@@ -158,7 +158,7 @@ pub fn render(
                 y: round(shadow.y * frame.scale),
                 color: shadow.color,
             },
-        );
+        )?;
     }
 
     let contents = draw_window(
@@ -169,6 +169,11 @@ pub fn render(
         &WindowLayout {
             width: window_width,
             height: window_height,
+            // The screen is cropped to the window less its padding.
+            screen_width: screen_width
+                .min(window_width.saturating_sub(padding.left + padding.right)),
+            screen_height: screen_height
+                .min(window_height.saturating_sub(padding.top + padding.bottom)),
             padding,
             radius,
             border: px(frame.border.width),
@@ -201,6 +206,9 @@ pub fn render(
 struct WindowLayout {
     width: u32,
     height: u32,
+    /// The part of the screen the window shows.
+    screen_width: u32,
+    screen_height: u32,
     padding: PixelSides,
     radius: u32,
     border: u32,
@@ -223,6 +231,8 @@ fn draw_window(
     let &WindowLayout {
         width,
         height,
+        screen_width,
+        screen_height,
         padding,
         radius,
         border,
@@ -233,34 +243,27 @@ fn draw_window(
     } else {
         grid.background
     }));
-    let inside = Rect {
-        x: 0,
-        y: 0,
-        width,
-        height,
-    }
-    .inset(border)
-    .rounded(radius.saturating_sub(border))?;
-    if border > 0 {
+    // Inside a border, the screen's edge blends with the border it overlaps; without one, the
+    // window's outline alone cuts it.
+    let inside = if border > 0 {
+        let inside = Rect {
+            x: 0,
+            y: 0,
+            width,
+            height,
+        }
+        .inset(border)
+        .rounded(radius.saturating_sub(border))?;
         fill_path(&mut contents, &inside, grid.background);
-    }
+        Some(mask(width, height, &inside)?)
+    } else {
+        None
+    };
     if frame.controls {
         draw_controls(&mut contents, frame.scale)?;
     }
-    // The screen is cropped to the window less its padding and kept inside the border.
-    let screen_width = u32::try_from(grid.cols())? * metrics.cell_width;
-    let screen_height = u32::try_from(grid.rows.len())? * metrics.cell_height;
-    let visible_width = screen_width.min(width.saturating_sub(padding.left + padding.right));
-    let visible_height = screen_height.min(height.saturating_sub(padding.top + padding.bottom));
-    let screen = screen::draw(grid, fonts, metrics, visible_width, visible_height);
+    let screen = screen::draw(grid, fonts, metrics, screen_width, screen_height);
     if let Some(screen_pixmap) = screen.pixmap {
-        // Inside a border, the screen's edge blends with the border it overlaps; without one, the
-        // window's outline alone cuts it.
-        let inside = if border > 0 {
-            Some(mask(width, height, &inside)?)
-        } else {
-            None
-        };
         contents.draw_pixmap(
             i32::try_from(padding.left)?,
             i32::try_from(padding.top)?,

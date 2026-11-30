@@ -153,6 +153,19 @@ fn guesses_the_size_from_the_lines() -> eyre::Result<()> {
     let image = image.ok_or_eyre("no image")?;
     // At 14 points and one pixel per point, a cell is 8 by 17 pixels.
     expect_that!(dimensions(&image)?, eq((4 * 8, 2 * 17)));
+
+    // Characters of several bytes count as the columns they may fill, not as their bytes.
+    let line = format!("{}\n", "─".repeat(334));
+    let (_, image) = ghostshot("long-line", &args, line.as_bytes())?;
+    expect_that!(
+        dimensions(&image.ok_or_eyre("no image")?)?,
+        eq((334 * 8, 17))
+    );
+
+    // Progress output that returns to the start of its line is as wide as its widest update.
+    let progress = b"10%\r50%\r100% done\n";
+    let (_, image) = ghostshot("progress", &args, progress)?;
+    expect_that!(dimensions(&image.ok_or_eyre("no image")?)?, eq((9 * 8, 17)));
     Ok(())
 }
 
@@ -228,6 +241,18 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
         &["-", "--margin", "1500000000"][..],
         &["-", "--shadow.blur", "1e30"],
         &["-", "--width", "9000", "--height", "9000"],
+        // The image fits, but the blur around it does not.
+        &[
+            "-",
+            "--width",
+            "9000",
+            "--height",
+            "200",
+            "--scale",
+            "4",
+            "--shadow.blur",
+            "50",
+        ],
     ] {
         let (output, image) = ghostshot("huge", args, b"A\n")?;
         expect_that!(image, none(), "{args:?}");

@@ -15,7 +15,7 @@ use std::process::ExitCode;
 use clap::Parser as _;
 use color_eyre::eyre::{self, WrapErr as _};
 
-use crate::cli::{Cli, MAX_CELLS, Size};
+use crate::cli::{Cli, Size};
 use crate::font::{FontOptions, Fonts, Metrics};
 use crate::grid::{Grid, Rgb};
 use crate::terminal::{Setup, Terminal};
@@ -157,9 +157,6 @@ fn replay(
     let (Ok(cols), Ok(rows)) = (u16::try_from(bound), u16::try_from(rows)) else {
         eyre::bail!("the output is larger than a terminal can be; give its size with --size");
     };
-    if cols > MAX_CELLS || rows > MAX_CELLS {
-        eyre::bail!("the output is more than {MAX_CELLS} columns or lines wide");
-    }
     let mut grid = screen(cols.max(1), rows)?;
     grid.truncate(grid.used_columns(), usize::from(rows));
     Ok(grid)
@@ -167,20 +164,27 @@ fn replay(
 
 /// The most columns a line of text can fill, or `None` when it does more than write text.
 ///
-/// Each byte of text fills at most one column, since no character takes fewer bytes than columns,
-/// and a tab fills at most [`TAB_WIDTH`].
+/// A character fills at most two columns, and one when it takes one or two bytes, below U+0800,
+/// where no character is wide; a tab fills at most [`TAB_WIDTH`].
+/// A carriage return starts over at the first column, as progress output does.
 /// Colors and styles (SGR), erasing to the end of the line (EL) and strings such as links (OSC)
 /// fill none.
 /// Every other byte that is not text is refused, so nothing a terminal would execute slips
 /// through.
 fn line_columns(line: &[u8]) -> Option<usize> {
+    let mut widest = 0;
     let mut columns = 0;
     let mut bytes = line.iter().copied().peekable();
     while let Some(byte) = bytes.next() {
         match byte {
             b'\t' => columns += TAB_WIDTH,
-            // A carriage return, a backspace and a bell stay on the line.
-            b'\r' | 0x08 | 0x07 => {}
+            b'\r' => {
+                widest = widest.max(columns);
+                columns = 0;
+            }
+            // A backspace and a bell stay on the line, and the bytes after a character's first
+            // fill nothing; that first byte says how long the character is.
+            0x08 | 0x07 | 0x80..=0xbf => {}
             0x1b => match bytes.next()? {
                 // SGR or EL: digits, `;` and `:` as parameters, then `m` or `K`.
                 b'[' => loop {
@@ -203,8 +207,9 @@ fn line_columns(line: &[u8]) -> Option<usize> {
                 _ => return None,
             },
             0x00..=0x1f | 0x7f => return None,
+            0xe0..=0xff => columns += 2,
             _ => columns += 1,
         }
     }
-    Some(columns)
+    Some(widest.max(columns))
 }
