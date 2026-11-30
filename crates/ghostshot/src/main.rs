@@ -56,21 +56,14 @@ fn main() -> ExitCode {
 fn screenshots(cli: &Cli) -> eyre::Result<()> {
     // Parsing a color freezes the decoder libghostty-vt uses, so it is installed first.
     terminal::install_png_decoder()?;
-    let shots = cli.shots()?;
-    let output = read(&cli.input)?;
-    let fonts = Fonts::load(&FontOptions {
-        typeface: cli.typeface(),
-        fallbacks: &cli.font_fallbacks,
-        size: cli.font_size * cli.scale,
-    })?;
-    let metrics = fonts.metrics(cli.line_height)?;
     let defaults = Colors {
         foreground: DEFAULT_FOREGROUND,
         background: DEFAULT_BACKGROUND,
         palette: [None; 256],
     };
-    let mut images = Vec::with_capacity(shots.len());
-    for shot in &shots {
+    // Themes are checked before the input is read, which from a terminal waits for its end.
+    let mut shots = Vec::new();
+    for shot in cli.shots()? {
         let mut colors = match shot.theme {
             Some(theme) => theme::load(theme, &defaults)?,
             None => defaults,
@@ -78,6 +71,17 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
         if let Some(background) = cli.background {
             colors.background = background;
         }
+        shots.push((shot.output, colors));
+    }
+    let output = read(&cli.input)?;
+    let fonts = Fonts::load(&FontOptions {
+        typeface: cli.typeface(),
+        fallbacks: &cli.font_fallbacks,
+        size: cli.font_size * cli.scale,
+    })?;
+    let metrics = fonts.metrics(cli.line_height)?;
+    let mut images = Vec::with_capacity(shots.len());
+    for (path, colors) in shots {
         let setup = Setup {
             cell_width: metrics.cell_width,
             cell_height: metrics.cell_height,
@@ -92,10 +96,10 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
                 rendered.missing
             );
         }
-        images.push((&shot.output, rendered.png));
+        images.push((path, rendered.png));
     }
     for (path, png) in images {
-        std::fs::write(path, png)
+        std::fs::write(&path, png)
             .wrap_err_with(|| format!("failed to write {}", path.display()))?;
     }
     Ok(())
