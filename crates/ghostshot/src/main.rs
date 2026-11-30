@@ -70,8 +70,6 @@ fn screenshot(cli: &Cli) -> eyre::Result<Vec<u8>> {
         &output,
         cli.size,
         Setup {
-            cols: 1,
-            rows: 1,
             cell_width: metrics.cell_width,
             cell_height: metrics.cell_height,
             foreground: DEFAULT_FOREGROUND,
@@ -114,15 +112,16 @@ fn read(path: &Path) -> eyre::Result<Vec<u8>> {
 /// Replays recorded output in a terminal of `size`, or of the size [`size::guess`] finds for it,
 /// with the cell size and colors of `setup`.
 fn replay(output: &[u8], size: Option<Size>, setup: Setup) -> eyre::Result<Grid> {
-    if output.is_empty() {
-        eyre::bail!("the input is empty");
+    if size.is_none() && output.is_empty() {
+        eyre::bail!("the input is empty; give a screen size with --size to render a blank one");
     }
     // The line feed that ends the last line would scroll the first row off the screen.
     let output = output
         .strip_suffix(b"\r\n")
         .or_else(|| output.strip_suffix(b"\n"))
         .unwrap_or(output);
-    let Size { cols, rows } = size.map_or_else(|| size::guess(output, setup), Ok)?;
+    let size = size.map_or_else(|| size::guess(output, setup), Ok)?;
+    let Size { cols, rows } = size;
     let pixels = u64::from(cols)
         * u64::from(setup.cell_width)
         * u64::from(rows)
@@ -130,11 +129,7 @@ fn replay(output: &[u8], size: Option<Size>, setup: Setup) -> eyre::Result<Grid>
     if pixels > MAX_PIXELS {
         eyre::bail!("a screen of {cols}x{rows} cells is more pixels than ghostshot draws");
     }
-    let mut terminal = Terminal::new(Setup {
-        cols,
-        rows,
-        ..setup
-    })?;
+    let mut terminal = Terminal::new(size, setup)?;
     terminal.write(output);
     if terminal.resized()? {
         eyre::bail!("the output changes the terminal's size, which a screenshot cannot follow");

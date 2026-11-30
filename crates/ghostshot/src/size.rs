@@ -42,9 +42,9 @@ enum Kind {
 pub fn guess(output: &[u8], setup: Setup) -> eyre::Result<Size> {
     // A terminal draws a byte that is not UTF-8 as a replacement character, which the probe below
     // would read as a character of some other length.
-    if std::str::from_utf8(output).is_err() {
+    let Ok(text) = std::str::from_utf8(output) else {
         eyre::bail!("the output is not UTF-8, so its size cannot be guessed; give it with --size");
-    }
+    };
     let refuse = || {
         eyre::eyre!(
             "the output does more than write lines of text, such as moving the cursor or showing \
@@ -54,14 +54,14 @@ pub fn guess(output: &[u8], setup: Setup) -> eyre::Result<Size> {
     };
     // Two columns past the largest guess, so that the cursor never stops at the right margin of a
     // terminal that a guess could still fit.
-    let mut probe = Terminal::new(Setup {
+    let probe_size = Size {
         cols: MAX_CELLS + 2,
         rows: 2,
-        ..setup
-    })?;
+    };
+    let mut probe = Terminal::new(probe_size, setup)?;
     let mut cols = 0;
     let mut rows = 1;
-    let mut rest = output;
+    let mut rest = text;
     while !rest.is_empty() {
         let (kind, len) = recognize(rest).ok_or_else(refuse)?;
         let (token, after) = rest.split_at_checked(len).ok_or_else(refuse)?;
@@ -74,9 +74,12 @@ pub fn guess(output: &[u8], setup: Setup) -> eyre::Result<Size> {
         if kind == Kind::Erase && probe.erases_in_color()? {
             return Err(refuse());
         }
-        probe.write(token);
+        probe.write(token.as_bytes());
         match kind {
-            Kind::Print | Kind::Tab => cols = cols.max(probe.cursor_column()?),
+            Kind::Print => cols = cols.max(probe.cursor_column()?),
+            // A tab stops at the last column of a terminal its stop does not fit, so a mark
+            // printed after it would attach to the cell before.
+            Kind::Tab => cols = cols.max(probe.cursor_column()? + 1),
             Kind::LineFeed => rows += 1,
             _ => {}
         }
@@ -93,54 +96,47 @@ pub fn guess(output: &[u8], setup: Setup) -> eyre::Result<Size> {
     })
 }
 
-/// Recognizes the piece of output at the start of `bytes` and its length, or returns `None` when
-/// it is not line-oriented output.
-fn recognize(bytes: &[u8]) -> Option<(Kind, usize)> {
-    let &first = bytes.first()?;
+/// Recognizes the piece of output at the start of `text` and its length in bytes, or returns
+/// `None` when it is not line-oriented output.
+fn recognize(text: &str) -> Option<(Kind, usize)> {
+    let first = text.chars().next()?;
     let kind = match first {
-        b'\t' => Kind::Tab,
-        b'\n' => Kind::LineFeed,
-        0x08 => Kind::Backspace,
-        b'\r' | 0x07 => Kind::Other,
-        0x1b => return escape(bytes),
-        0x00..=0x1f | 0x7f => return None,
-        // A character's first byte says how many bytes it takes; the input is UTF-8.
-        0xf0.. => return Some((Kind::Print, 4)),
-        0xe0.. => return Some((Kind::Print, 3)),
-        0xc0.. => return Some((Kind::Print, 2)),
+        '\t' => Kind::Tab,
+        '\n' => Kind::LineFeed,
+        '\x08' => Kind::Backspace,
+        '\r' | '\x07' => Kind::Other,
+        '\x1b' => return escape(text),
+        // C0, DEL and C1 controls.
+        _ if first.is_control() => return None,
         _ => Kind::Print,
     };
-    Some((kind, 1))
+    Some((kind, first.len_utf8()))
 }
 
 /// Recognizes an escape sequence: SGR, EL to the end of the line, or an OSC 8 link.
-fn escape(bytes: &[u8]) -> Option<(Kind, usize)> {
-    if let Some(sequence) = bytes.strip_prefix(b"\x1b[") {
+fn escape(text: &str) -> Option<(Kind, usize)> {
+    if let Some(sequence) = text.strip_prefix("\x1b[") {
         // Digits, `;` and `:` as parameters, then the final byte.
         let params = sequence
-            .iter()
+            .bytes()
             .take_while(|byte| matches!(byte, b'0'..=b';'))
             .count();
         let len = 2 + params + 1;
-        return match (sequence.get(..params)?, sequence.get(params)?) {
+        return match (sequence.get(..params)?, sequence.as_bytes().get(params)?) {
             (_, b'm') => Some((Kind::Other, len)),
-            (b"" | b"0", b'K') => Some((Kind::Erase, len)),
+            ("" | "0", b'K') => Some((Kind::Erase, len)),
             _ => None,
         };
     }
     // A link: `ESC ] 8 ; params ; URI` and BEL or ST, `ESC \`, with nothing but text between.
-    let link = bytes.strip_prefix(b"\x1b]8;")?;
-    let text = link
-        .iter()
-        .take_while(|&&byte| byte >= 0x20 && byte != 0x7f)
-        .count();
-    let end = match link.get(text..)? {
+    let link = text.strip_prefix("\x1b]8;")?;
+    let fields = link.split(|ch: char| ch.is_control()).next()?;
+    let end = match link.get(fields.len()..)?.as_bytes() {
         [0x07, ..] => 1,
         [0x1b, b'\\', ..] => 2,
         _ => return None,
     };
-    let fields = link.get(..text)?;
     fields
-        .contains(&b';')
-        .then_some((Kind::Other, 4 + text + end))
+        .contains(';')
+        .then_some((Kind::Other, 4 + fields.len() + end))
 }

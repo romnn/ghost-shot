@@ -14,16 +14,16 @@ use libghostty_vt::screen::CellWide;
 use libghostty_vt::style::{StyleColor, Underline as GhosttyUnderline};
 use libghostty_vt::{color, sys};
 
+use crate::cli::Size;
 use crate::grid::{Cell, Grid, Image, Layer, Placement, Rgb, Source, Underline};
 
-/// The most memory kitty images may take: four bytes for each of the most pixels ghostshot draws.
-const IMAGE_STORAGE_LIMIT: u64 = 4 * crate::MAX_PIXELS;
+/// The most memory kitty images may take, Ghostty's default; an image larger than ghostshot draws
+/// fits, so the screenshot refuses it instead of losing it.
+const IMAGE_STORAGE_LIMIT: u64 = 320 * 1024 * 1024;
 
-/// A terminal's size and default colors.
+/// A terminal's cell size in pixels and default colors.
 #[derive(Debug, Clone, Copy)]
 pub struct Setup {
-    pub cols: u16,
-    pub rows: u16,
     pub cell_width: u32,
     pub cell_height: u32,
     pub foreground: Rgb,
@@ -33,6 +33,7 @@ pub struct Setup {
 /// A terminal of a fixed size in cells and pixels, with kitty graphics on.
 pub struct Terminal {
     inner: libghostty_vt::Terminal<'static, 'static>,
+    size: Size,
     setup: Setup,
 }
 
@@ -41,10 +42,9 @@ impl Terminal {
     ///
     /// A line feed also returns to the first column, as recorded output with bare line feeds
     /// expects, until the output itself turns that mode off.
-    pub fn new(setup: Setup) -> eyre::Result<Self> {
+    pub fn new(size: Size, setup: Setup) -> eyre::Result<Self> {
+        let Size { cols, rows } = size;
         let Setup {
-            cols,
-            rows,
             cell_width,
             cell_height,
             foreground,
@@ -55,12 +55,13 @@ impl Terminal {
         inner.resize(cols, rows, cell_width, cell_height)?;
         inner.set_kitty_image_storage_limit(Some(IMAGE_STORAGE_LIMIT))?;
         inner.set_default_mode(Mode::LINEFEED, true)?;
-        // A screenshot shows only the screen, so nothing scrolled off it needs keeping.
-        inner.set_scrollback_max_lines(Some(0))?;
+        // A screenshot shows only the screen, so nothing scrolled off it needs keeping; a limit
+        // of no bytes turns scrollback off, while one of no lines still keeps a page.
+        inner.set_scrollback_max_bytes(Some(0))?;
         // The render state reports default colors only once both are set.
         inner.set_default_fg_color(Some(ghostty_rgb(foreground)))?;
         inner.set_default_bg_color(Some(ghostty_rgb(background)))?;
-        Ok(Self { inner, setup })
+        Ok(Self { inner, size, setup })
     }
 
     /// Feeds a program's output to the terminal.
@@ -80,7 +81,7 @@ impl Terminal {
 
     /// Whether the output changed the terminal's size, as DECCOLM switches to 132 columns.
     pub fn resized(&self) -> eyre::Result<bool> {
-        Ok(self.inner.cols()? != self.setup.cols || self.inner.rows()? != self.setup.rows)
+        Ok(self.inner.cols()? != self.size.cols || self.inner.rows()? != self.size.rows)
     }
 
     /// Reads the visible screen, with every color resolved through the terminal's palette.

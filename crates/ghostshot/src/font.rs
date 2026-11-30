@@ -232,12 +232,26 @@ pub struct Glyph {
     pub pixels: Pixels,
 }
 
+/// The most pixels one glyph's raster may have, such as 2048 by 2048.
+const MAX_GLYPH_PIXELS: f32 = 4_194_304.0;
+
+/// The most bytes of rasterized glyphs kept for reuse.
+const MAX_CACHED_BYTES: usize = 256 * 1024 * 1024;
+
 /// A glyph's pixels, row by row.
 pub enum Pixels {
     /// Coverage, drawn in the text's color.
     Mask(Vec<u8>),
     /// Unpremultiplied RGBA, drawn as is, such as an emoji.
     Color(Vec<u8>),
+}
+
+impl Pixels {
+    fn len(&self) -> usize {
+        match self {
+            Self::Mask(pixels) | Self::Color(pixels) => pixels.len(),
+        }
+    }
 }
 
 /// The text styles that pick a face.
@@ -256,6 +270,8 @@ pub struct Typesetter<'a> {
     shape: ShapeContext,
     scale: ScaleContext,
     glyphs: HashMap<(usize, GlyphId), Option<Rc<Glyph>>>,
+    /// The bytes of the glyphs in `glyphs`.
+    cached_bytes: usize,
 }
 
 impl<'a> Typesetter<'a> {
@@ -266,6 +282,7 @@ impl<'a> Typesetter<'a> {
             shape: ShapeContext::new(),
             scale: ScaleContext::new(),
             glyphs: HashMap::new(),
+            cached_bytes: 0,
         }
     }
 
@@ -340,36 +357,64 @@ impl<'a> Typesetter<'a> {
     }
 
     /// Rasterizes a placed glyph, or returns `None` for one without pixels, such as a space.
-    pub fn glyph(&mut self, placed: PlacedGlyph) -> Option<Rc<Glyph>> {
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the glyph would take more than [`MAX_GLYPH_PIXELS`].
+    pub fn glyph(&mut self, placed: PlacedGlyph) -> eyre::Result<Option<Rc<Glyph>>> {
         let key = (placed.face, placed.id);
         if let Some(glyph) = self.glyphs.get(&key) {
-            return glyph.clone();
+            return Ok(glyph.clone());
         }
-        let glyph = self.rasterize(placed).map(Rc::new);
-        self.glyphs.insert(key, glyph.clone());
-        glyph
+        let glyph = self.rasterize(placed)?.map(Rc::new);
+        let bytes = glyph.as_ref().map_or(0, |glyph| glyph.pixels.len());
+        // Past the budget, glyphs are drawn without being kept, which costs only time.
+        if self.cached_bytes + bytes <= MAX_CACHED_BYTES {
+            self.cached_bytes += bytes;
+            self.glyphs.insert(key, glyph.clone());
+        }
+        Ok(glyph)
     }
 
-    fn rasterize(&mut self, placed: PlacedGlyph) -> Option<Glyph> {
-        let face = self.fonts.faces.get(placed.face)?;
+    fn rasterize(&mut self, placed: PlacedGlyph) -> eyre::Result<Option<Glyph>> {
+        let Some(face) = self.fonts.faces.get(placed.face) else {
+            return Ok(None);
+        };
         let mut scaler = self
             .scale
             .builder(face.font())
             .size(self.fonts.size)
             .hint(false)
             .build();
+        // A glyph's outline can be far larger than its cell, so its size is checked before it is
+        // rasterized; a bitmap strike spans about the font size squared.
+        let bounds = scaler
+            .scale_outline(placed.id)
+            .or_else(|| scaler.scale_color_outline(placed.id))
+            .map(|outline| outline.bounds());
+        let pixels = bounds.map_or(self.fonts.size * self.fonts.size, |bounds| {
+            bounds.width() * bounds.height()
+        });
+        if pixels > MAX_GLYPH_PIXELS {
+            eyre::bail!(
+                "a glyph would be larger than the {MAX_GLYPH_PIXELS} pixels ghostshot draws"
+            );
+        }
         let image = Render::new(&[
             Source::ColorOutline(0),
             Source::ColorBitmap(StrikeWith::BestFit),
             Source::Outline,
         ])
         .format(Format::Alpha)
-        .render(&mut scaler, placed.id)?;
+        .render(&mut scaler, placed.id);
+        let Some(image) = image else {
+            return Ok(None);
+        };
         let placement = image.placement;
         if placement.width == 0 || placement.height == 0 {
-            return None;
+            return Ok(None);
         }
-        Some(Glyph {
+        Ok(Some(Glyph {
             left: placement.left,
             top: placement.top,
             width: placement.width,
@@ -385,7 +430,7 @@ impl<'a> Typesetter<'a> {
                 }
                 Content::Mask | Content::SubpixelMask => Pixels::Mask(image.data),
             },
-        })
+        }))
     }
 }
 

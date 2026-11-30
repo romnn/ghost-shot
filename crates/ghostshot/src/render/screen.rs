@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use color_eyre::eyre;
+
 use tiny_skia::{
     Color, FilterQuality, LineCap, PathBuilder, Pattern, Pixmap, PremultipliedColorU8, Rect,
     SpreadMode, Stroke, Transform,
@@ -24,12 +26,22 @@ pub struct Screen {
 /// Draws the top-left `width` by `height` pixels of `grid`.
 ///
 /// Cells without a background of their own stay transparent, so the window shows through them.
-pub fn draw(grid: &Grid, fonts: &Fonts, metrics: Metrics, width: u32, height: u32) -> Screen {
+///
+/// # Errors
+///
+/// Returns an error when a glyph is too large to draw.
+pub fn draw(
+    grid: &Grid,
+    fonts: &Fonts,
+    metrics: Metrics,
+    width: u32,
+    height: u32,
+) -> eyre::Result<Screen> {
     let Some(mut pixmap) = Pixmap::new(width, height) else {
-        return Screen {
+        return Ok(Screen {
             pixmap: None,
             missing: Vec::new(),
-        };
+        });
     };
     let cells = || {
         grid.rows.iter().zip(0..).flat_map(move |(row, y)| {
@@ -64,17 +76,17 @@ pub fn draw(grid: &Grid, fonts: &Fonts, metrics: Metrics, width: u32, height: u3
         missing: Vec::new(),
     };
     for (cell, origin) in cells().filter(|(cell, _)| !cell.spacer) {
-        text.draw(&mut pixmap, cell, origin);
+        text.draw(&mut pixmap, cell, origin)?;
     }
     draw_images(&mut pixmap, grid, Layer::AboveText);
 
     let mut missing = text.missing;
     missing.sort_unstable();
     missing.dedup();
-    Screen {
+    Ok(Screen {
         pixmap: Some(pixmap),
         missing,
-    }
+    })
 }
 
 /// A cell's top-left corner in the screen's pixels.
@@ -92,7 +104,7 @@ struct Text<'a> {
 }
 
 impl Text<'_> {
-    fn draw(&mut self, pixmap: &mut Pixmap, cell: &Cell, origin: Origin) {
+    fn draw(&mut self, pixmap: &mut Pixmap, cell: &Cell, origin: Origin) -> eyre::Result<()> {
         let metrics = self.metrics;
         let span = if cell.wide { 2 } else { 1 } * metrics.cell_width;
         // Faint text is drawn half transparent, as Ghostty draws it by default.
@@ -101,10 +113,10 @@ impl Text<'_> {
 
         let mut chars = cell.text.chars();
         let (Some(first), rest) = (chars.next(), chars.as_str()) else {
-            return;
+            return Ok(());
         };
         if first == ' ' && rest.is_empty() || first == IMAGE_PLACEHOLDER {
-            return;
+            return Ok(());
         }
         if rest.is_empty()
             && let Some(sprite) =
@@ -121,7 +133,7 @@ impl Text<'_> {
                 cell.fg,
                 opacity,
             );
-            return;
+            return Ok(());
         }
 
         let style = Style {
@@ -130,10 +142,10 @@ impl Text<'_> {
         };
         let Some(glyphs) = self.typesetter.shape(&cell.text, style, span) else {
             self.missing.push(cell.text.clone());
-            return;
+            return Ok(());
         };
         for &placed in &glyphs {
-            let Some(glyph) = self.typesetter.glyph(placed) else {
+            let Some(glyph) = self.typesetter.glyph(placed)? else {
                 continue;
             };
             let bitmap = |pixels| Bitmap {
@@ -147,6 +159,7 @@ impl Text<'_> {
                 Pixels::Color(rgba) => blend_rgba(pixmap, &bitmap(rgba), opacity),
             }
         }
+        Ok(())
     }
 
     /// Draws the cell's underline, strikethrough and overline across `span` pixels.

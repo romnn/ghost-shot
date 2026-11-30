@@ -150,6 +150,8 @@ fn guesses_the_size_lines_need() -> eyre::Result<()> {
         ("trailing-space", "x \n", "2x1"),
         ("wide", "漢字\n", "4x1"),
         ("tab", "a\tb\n", "9x1"),
+        // A mark after a tab attaches to the cell the tab reached, which must fit.
+        ("tab-mark", "123456e\t\u{301}\n", "9x1"),
         (
             "link",
             "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x07\n",
@@ -200,6 +202,8 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
         ("title", b"A\x1b]0;title\x1b[4CB\x07C\n"),
         // A byte that is not UTF-8 draws as a replacement character the guess would not count.
         ("malformed", b"A\x80B\n"),
+        // A C1 control is no text, even encoded as UTF-8.
+        ("c1", "A\u{85}B\n".as_bytes()),
         // A shell prompt mark starts a fresh line.
         ("prompt", b"X\x1b]133;A\x07Y\n"),
         // An erase in a color paints to the right margin, wherever that was.
@@ -214,6 +218,10 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
             "{name}"
         );
     }
+
+    // With a size, empty output is a blank screen.
+    let (_, image) = ghostshot("empty-sized", &["-", "--size", "2x1"], b"")?;
+    expect_that!(image, some(anything()));
 
     // With a size, the cursor stops at the screen's edge as in any terminal.
     let (_, image) = ghostshot("motion-sized", &["-", "--size", "20x1"], b"A\x1b[100CB\n")?;
@@ -257,6 +265,16 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
         &["-", "--margin", "1500000000"][..],
         &["-", "--shadow.blur", "1e30"],
         &["-", "--width", "9000", "--height", "9000"],
+        // A cell squeezed to a sliver still rasterizes its glyph at the font's size.
+        &[
+            "-",
+            "--font.size",
+            "1000",
+            "--scale",
+            "4",
+            "--line-height",
+            "0.01",
+        ],
         // The image fits, but the blur around it does not.
         &[
             "-",

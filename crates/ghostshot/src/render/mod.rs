@@ -259,7 +259,7 @@ fn draw_window(
     if frame.controls {
         draw_controls(&mut contents, frame.scale)?;
     }
-    let screen = screen::draw(grid, fonts, metrics, screen_width, screen_height);
+    let screen = screen::draw(grid, fonts, metrics, screen_width, screen_height)?;
     if let Some(screen_pixmap) = screen.pixmap {
         let inside = inside
             .map(|inside| mask(width, height, &inside))
