@@ -386,46 +386,49 @@ impl<'a> Typesetter<'a> {
             .size(self.fonts.size)
             .hint(false)
             .build();
-        // A glyph can be far larger than its cell, so the source swash would draw it from is
-        // picked here, in swash's order, and its raster measured before anything is allocated.
+        // A glyph can be far larger than its cell, so each source swash would draw it from is
+        // measured before it is rasterized, in swash's order, and the first that renders wins.
         let size = self.fonts.size;
-        let font = face.font();
-        let color_strike = || {
-            font.color_strikes()
-                .find_by_nearest_ppem(ppem(size), placed.id)
-        };
-        let (source, pixels) = if let Some(outline) = scaler
+        let mut sources = Vec::with_capacity(3);
+        if let Some(outline) = scaler
             .has_color_outlines()
             .then(|| scaler.scale_color_outline(placed.id))
             .flatten()
         {
-            (Source::ColorOutline(0), raster_pixels(outline.bounds()))
-        } else if let Some(strike) = scaler.has_color_bitmaps().then(color_strike).flatten() {
-            // Scaling decodes the strike's bitmap and resizes it to the font size, holding both.
-            // swash keeps a bitmap's size to itself, so it is taken to span at most twice the
-            // strike's size, which emoji fonts' bitmaps stay within; font files are the user's
-            // own, unlike the output they draw.
-            let span = |em: f32| 2 * u64::try_from(round(em)).unwrap_or(u64::MAX);
-            let native = span(f32::from(strike.ppem()));
-            let resized = span(size);
-            (
-                Source::ColorBitmap(StrikeWith::BestFit),
-                native * native + resized * resized,
-            )
-        } else if let Some(outline) = scaler.scale_outline(placed.id) {
-            (Source::Outline, raster_pixels(outline.bounds()))
-        } else {
-            return Ok(None);
-        };
-        if pixels > MAX_GLYPH_PIXELS {
-            eyre::bail!(
-                "a glyph would be larger than the {MAX_GLYPH_PIXELS} pixels ghostshot draws"
-            );
+            sources.push(Measured {
+                source: Source::ColorOutline(0),
+                pixels: raster_pixels(outline.bounds()),
+            });
         }
-        let image = Render::new(&[source])
-            .format(Format::Alpha)
-            .render(&mut scaler, placed.id);
-        let Some(image) = image else {
+        if scaler.has_color_bitmaps()
+            && let Some(pixels) = color_bitmap_pixels(face, size, placed.id)
+        {
+            sources.push(Measured {
+                source: Source::ColorBitmap(StrikeWith::BestFit),
+                pixels,
+            });
+        }
+        if let Some(outline) = scaler.scale_outline(placed.id) {
+            sources.push(Measured {
+                source: Source::Outline,
+                pixels: raster_pixels(outline.bounds()),
+            });
+        }
+        let mut rendered = None;
+        for Measured { source, pixels } in sources {
+            if pixels > MAX_GLYPH_PIXELS {
+                eyre::bail!(
+                    "a glyph would be larger than the {MAX_GLYPH_PIXELS} pixels ghostshot draws"
+                );
+            }
+            rendered = Render::new(&[source])
+                .format(Format::Alpha)
+                .render(&mut scaler, placed.id);
+            if rendered.is_some() {
+                break;
+            }
+        }
+        let Some(image) = rendered else {
             return Ok(None);
         };
         let placement = image.placement;
@@ -450,6 +453,30 @@ impl<'a> Typesetter<'a> {
             },
         }))
     }
+}
+
+/// A source a glyph can be drawn from and the pixels its raster takes.
+struct Measured {
+    source: Source,
+    pixels: u64,
+}
+
+/// The pixels scaling a glyph's color bitmap to `size` takes: the decoded bitmap of the strike
+/// swash picks and its resized copy, which swash holds at once.
+fn color_bitmap_pixels(face: &Face, size: f32, id: GlyphId) -> Option<u64> {
+    let strike = face
+        .font()
+        .color_strikes()
+        .find_by_nearest_ppem(ppem(size), id)?;
+    let font = skrifa::FontRef::from_index(&face.data, 0).ok()?;
+    let glyph = skrifa::bitmap::BitmapStrikes::new(&font)
+        .iter()
+        .find(|candidate| candidate.ppem() == f32::from(strike.ppem()))?
+        .get(skrifa::GlyphId::new(u32::from(id)))?;
+    let scale = size / f32::from(strike.ppem());
+    let resized = |length: u32| u64::try_from(round(float(length) * scale)).unwrap_or(u64::MAX);
+    let (width, height) = (glyph.width, glyph.height);
+    Some(u64::from(width) * u64::from(height) + resized(width) * resized(height))
 }
 
 /// The whole pixels an outline within `bounds` covers once rasterized, its edges rounded outward.

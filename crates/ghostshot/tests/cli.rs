@@ -31,11 +31,13 @@ fn ghostshot(name: &str, args: &[&str], stdin: &[u8]) -> eyre::Result<(Output, O
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()?;
-    child
-        .stdin
-        .take()
-        .ok_or_eyre("no stdin")?
-        .write_all(stdin)?;
+    // A run that refuses its arguments exits before reading its input.
+    let written = child.stdin.take().ok_or_eyre("no stdin")?.write_all(stdin);
+    if let Err(err) = written
+        && err.kind() != std::io::ErrorKind::BrokenPipe
+    {
+        return Err(err.into());
+    }
     let output = child.wait_with_output()?;
     let image = png.exists().then(|| std::fs::read(&png)).transpose()?;
     Ok((output, image))

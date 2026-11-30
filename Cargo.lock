@@ -278,6 +278,7 @@ dependencies = [
  "googletest",
  "libghostty-vt",
  "png 0.18.1",
+ "skrifa",
  "swash",
  "tiny-skia",
 ]
