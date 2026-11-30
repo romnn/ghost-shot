@@ -212,23 +212,24 @@ fn string(chars: &mut impl Iterator<Item = char>) -> eyre::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
+    use indoc::indoc;
 
     use super::*;
 
     /// Every command parses, with its comments, escapes and key modifiers.
     #[googletest::test]
     fn parses_every_command() -> eyre::Result<()> {
-        let steps = parse(
-            "# a scenario\n\
-             wait \"Services\" # until shown\n\
-             type \"a\\\"b\"\n\
-             key down ctrl+c H\n\
-             \n\
-             settle\n\
-             send \"\\e[<0;32;12M\\x07\"\n\
-             sleep 1s500ms\n\
-             shot health-check\n",
-        )?;
+        let steps = parse(indoc! {r#"
+            # a scenario
+            wait "Services" # until shown
+            type "a\"b"
+            key down ctrl+c H
+
+            settle
+            send "\e[<0;32;12M\x07"
+            sleep 1s500ms
+            shot health-check
+        "#})?;
         let press = |name: &str, ctrl| KeyPress {
             name: name.to_owned(),
             ctrl,
@@ -259,7 +260,10 @@ mod tests {
     fn refuses_mistakes_by_line() {
         for (text, message) in [
             (
-                "settle\npause \"x\"",
+                indoc! {r#"
+                    settle
+                    pause "x"
+                "#},
                 "line 2: pause is not a scenario command",
             ),
             ("key dwon", "dwon is not a key"),

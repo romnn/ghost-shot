@@ -35,7 +35,7 @@ pub struct Cli {
     /// An environment variable for `--execute`, as `NAME=VALUE`; repeatable. `TERM` is
     /// `xterm-256color` and `COLORTERM` `truecolor` unless given.
     #[arg(long, value_name = "NAME=VALUE", value_parser = parse_env)]
-    pub env: Vec<(OsString, OsString)>,
+    pub env: Vec<EnvVar>,
 
     /// The directory `--execute` runs in; the current one by default.
     #[arg(long, value_name = "DIR", requires = "execute")]
@@ -293,6 +293,13 @@ fn with_suffix(path: &Path, suffix: &str) -> PathBuf {
     path.with_file_name(name)
 }
 
+/// An environment variable for `--execute`.
+#[derive(Debug, Clone)]
+pub struct EnvVar {
+    pub name: OsString,
+    pub value: OsString,
+}
+
 /// A terminal size in cells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Size {
@@ -348,9 +355,12 @@ fn parse_size(value: &str) -> Result<Size, String> {
 /// The largest terminal size in cells.
 pub const MAX_CELLS: u16 = 1000;
 
-fn parse_env(value: &str) -> Result<(OsString, OsString), String> {
+fn parse_env(value: &str) -> Result<EnvVar, String> {
     match value.split_once('=') {
-        Some((name, value)) if !name.is_empty() => Ok((name.into(), value.into())),
+        Some((name, value)) if !name.is_empty() => Ok(EnvVar {
+            name: name.into(),
+            value: value.into(),
+        }),
         _ => Err(format!("expected NAME=VALUE, not {value}")),
     }
 }

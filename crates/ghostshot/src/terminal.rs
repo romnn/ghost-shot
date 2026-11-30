@@ -40,6 +40,13 @@ pub struct Colors {
     pub palette: [Option<Rgb>; 256],
 }
 
+/// A kitty image's pixels: its ID and the generation, which changes whenever they may.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+struct ImageKey {
+    id: u32,
+    generation: u64,
+}
+
 /// A terminal of a fixed size in cells and pixels, with kitty graphics on.
 pub struct Terminal {
     inner: libghostty_vt::Terminal<'static, 'static>,
@@ -52,7 +59,7 @@ pub struct Terminal {
     replies: Rc<RefCell<Vec<u8>>>,
     /// The kitty images of the last snapshot by ID and generation, which change with their
     /// pixels, so later snapshots share the pixels instead of copying them again.
-    images: RefCell<HashMap<(u32, u64), Rc<Image>>>,
+    images: RefCell<HashMap<ImageKey, Rc<Image>>>,
 }
 
 impl Terminal {
@@ -156,7 +163,7 @@ impl Terminal {
     /// The bytes a press of `key` sends, encoded for the modes the program turned on, such as
     /// application cursor keys or the kitty keyboard protocol.
     pub fn encode_key(&self, key: &KeyPress) -> eyre::Result<Vec<u8>> {
-        let (code, text) = key_code(&key.name)
+        let KeyCode { key: code, text } = key_code(&key.name)
             .ok_or_else(|| eyre::eyre!("ghostshot knows no key named {}", key.name))?;
         let mut mods = Mods::empty();
         mods.set(Mods::CTRL, key.ctrl);
@@ -224,7 +231,7 @@ impl Terminal {
     fn placements(&self, snapshot: &Snapshot<'_, '_>) -> eyre::Result<Vec<Placement>> {
         let graphics = self.inner.kitty_graphics()?;
         let mut previous = self.images.take();
-        let mut images: HashMap<(u32, u64), Rc<Image>> = HashMap::new();
+        let mut images: HashMap<ImageKey, Rc<Image>> = HashMap::new();
         // The images' pixels all stay alive until the screen is drawn, so they share one budget.
         let mut pixels_left = crate::MAX_PIXELS;
         let mut placements = Vec::new();
@@ -235,7 +242,10 @@ impl Terminal {
                 continue;
             }
             let id = entry.image_id()?;
-            let key = (id, entry.image_generation()?);
+            let key = ImageKey {
+                id,
+                generation: entry.image_generation()?,
+            };
             let image = if let Some(image) = images.get(&key) {
                 Rc::clone(image)
             } else {
@@ -398,68 +408,18 @@ pub fn is_key(name: &str) -> bool {
     key_code(name).is_some()
 }
 
-/// The key named `name`, and the character it types, if any.
-fn key_code(name: &str) -> Option<(key::Key, Option<char>)> {
+/// A key and the character it types, if any.
+struct KeyCode {
+    key: key::Key,
+    text: Option<char>,
+}
+
+/// The key named `name`.
+fn key_code(name: &str) -> Option<KeyCode> {
     use key::Key;
     let mut chars = name.chars();
     if let (Some(ch), None) = (chars.next(), chars.next()) {
-        const LETTERS: [Key; 26] = [
-            Key::A,
-            Key::B,
-            Key::C,
-            Key::D,
-            Key::E,
-            Key::F,
-            Key::G,
-            Key::H,
-            Key::I,
-            Key::J,
-            Key::K,
-            Key::L,
-            Key::M,
-            Key::N,
-            Key::O,
-            Key::P,
-            Key::Q,
-            Key::R,
-            Key::S,
-            Key::T,
-            Key::U,
-            Key::V,
-            Key::W,
-            Key::X,
-            Key::Y,
-            Key::Z,
-        ];
-        const DIGITS: [Key; 10] = [
-            Key::Digit0,
-            Key::Digit1,
-            Key::Digit2,
-            Key::Digit3,
-            Key::Digit4,
-            Key::Digit5,
-            Key::Digit6,
-            Key::Digit7,
-            Key::Digit8,
-            Key::Digit9,
-        ];
-        let code = match ch {
-            'a'..='z' | 'A'..='Z' => LETTERS
-                .get(usize::from(
-                    u8::try_from(ch.to_ascii_lowercase()).ok()? - b'a',
-                ))
-                .copied(),
-            '0'..='9' => DIGITS
-                .get(
-                    ch.to_digit(10)
-                        .and_then(|digit| usize::try_from(digit).ok())?,
-                )
-                .copied(),
-            // Other characters are typed as text, which every keyboard mode passes on.
-            _ if !ch.is_control() => Some(Key::Unidentified),
-            _ => None,
-        };
-        return code.map(|code| (code, Some(ch)));
+        return character_key(ch);
     }
     let code = match name {
         "up" => Key::ArrowUp,
@@ -470,7 +430,12 @@ fn key_code(name: &str) -> Option<(key::Key, Option<char>)> {
         "tab" => Key::Tab,
         "esc" | "escape" => Key::Escape,
         "backspace" => Key::Backspace,
-        "space" => return Some((Key::Space, Some(' '))),
+        "space" => {
+            return Some(KeyCode {
+                key: Key::Space,
+                text: Some(' '),
+            });
+        }
         "home" => Key::Home,
         "end" => Key::End,
         "pageup" => Key::PageUp,
@@ -491,7 +456,76 @@ fn key_code(name: &str) -> Option<(key::Key, Option<char>)> {
         "f12" => Key::F12,
         _ => return None,
     };
-    Some((code, None))
+    Some(KeyCode {
+        key: code,
+        text: None,
+    })
+}
+
+/// The key that types `ch`.
+fn character_key(ch: char) -> Option<KeyCode> {
+    use key::Key;
+
+    const LETTERS: [Key; 26] = [
+        Key::A,
+        Key::B,
+        Key::C,
+        Key::D,
+        Key::E,
+        Key::F,
+        Key::G,
+        Key::H,
+        Key::I,
+        Key::J,
+        Key::K,
+        Key::L,
+        Key::M,
+        Key::N,
+        Key::O,
+        Key::P,
+        Key::Q,
+        Key::R,
+        Key::S,
+        Key::T,
+        Key::U,
+        Key::V,
+        Key::W,
+        Key::X,
+        Key::Y,
+        Key::Z,
+    ];
+    const DIGITS: [Key; 10] = [
+        Key::Digit0,
+        Key::Digit1,
+        Key::Digit2,
+        Key::Digit3,
+        Key::Digit4,
+        Key::Digit5,
+        Key::Digit6,
+        Key::Digit7,
+        Key::Digit8,
+        Key::Digit9,
+    ];
+    let code = match ch {
+        'a'..='z' | 'A'..='Z' => LETTERS
+            .get(usize::from(
+                u8::try_from(ch.to_ascii_lowercase()).ok()? - b'a',
+            ))
+            .copied(),
+        '0'..='9' => DIGITS
+            .get(
+                ch.to_digit(10)
+                    .and_then(|digit| usize::try_from(digit).ok())?,
+            )
+            .copied(),
+        // Other characters are typed as text, which every keyboard mode passes on.
+        _ if !ch.is_control() => Some(Key::Unidentified),
+        _ => None,
+    };
+    code.map(|key| KeyCode {
+        key,
+        text: Some(ch),
+    })
 }
 
 /// Parses a color in Ghostty's syntax, such as `#rrggbb` or an X11 name.

@@ -10,6 +10,7 @@ use std::process::{Command, Output, Stdio};
 
 use color_eyre::eyre::{self, OptionExt as _, WrapErr as _};
 use googletest::prelude::*;
+use indoc::indoc;
 
 fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
@@ -267,12 +268,14 @@ fn applies_presets_under_the_flags() -> eyre::Result<()> {
 fn applies_variant_options_to_their_image() -> eyre::Result<()> {
     let path = config(
         "variants",
-        r##"{
-            "theme": { "light": "Catppuccin Latte", "dark": "Catppuccin Mocha" },
-            "margin": 10,
-            "shadow": { "blur": 4, "color": "#00000080" },
-            "variants": { "Dark": { "shadow": { "color": "#ff000080" } }, "light": {} }
-        }"##,
+        indoc! {r##"
+            {
+                "theme": { "light": "Catppuccin Latte", "dark": "Catppuccin Mocha" },
+                "margin": 10,
+                "shadow": { "blur": 4, "color": "#00000080" },
+                "variants": { "Dark": { "shadow": { "color": "#ff000080" } }, "light": {} }
+            }
+        "##},
     )?;
     let light = render("config-variants", &["-", "-c", &path])?;
     let dark_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("config-variants-dark.png");
@@ -346,17 +349,19 @@ fn reads_freeze_configs() -> eyre::Result<()> {
     // freeze 0.2.2's configurations/base.json.
     let freeze = config(
         "freeze-base",
-        r##"{
-            "window": false,
-            "theme": "charm",
-            "border": { "radius": 0, "width": 0, "color": "#515151" },
-            "shadow": { "blur": 0, "x": 0, "y": 0 },
-            "padding": [20, 40, 20, 20],
-            "margin": "0",
-            "background": "#171717",
-            "font": { "family": "JetBrains Mono", "size": 14, "ligatures": true },
-            "line_height": 1.2
-        }"##,
+        indoc! {r##"
+            {
+                "window": false,
+                "theme": "charm",
+                "border": { "radius": 0, "width": 0, "color": "#515151" },
+                "shadow": { "blur": 0, "x": 0, "y": 0 },
+                "padding": [20, 40, 20, 20],
+                "margin": "0",
+                "background": "#171717",
+                "font": { "family": "JetBrains Mono", "size": 14, "ligatures": true },
+                "line_height": 1.2
+            }
+        "##},
     )?;
     let image = render("freeze-base", &["-", "-c", &freeze])?;
     let flags = render(
@@ -431,18 +436,30 @@ fn runs_a_scenario() -> eyre::Result<()> {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("scenario");
     std::fs::create_dir_all(&dir)?;
     let app = dir.join("app.sh");
-    // The program waits for the device attributes reply before it draws, as many programs do.
+    // The program waits for the device attributes reply before it draws, as many programs do; it
+    // turns echo off first, as a reply can arrive before `read` would.
     std::fs::write(
         &app,
-        "printf '\\033[c'\n\
-         IFS= read -rsd c reply\n\
-         printf 'ready %s\\r\\n' \"${reply#?[}\"\n\
-         while IFS= read -r line; do printf 'got: %s\\r\\n' \"$line\"; done\n",
+        indoc! {r#"
+            stty -echo
+            printf '\033[c'
+            IFS= read -rd c reply
+            stty echo
+            printf 'ready %s\r\n' "${reply#?[}"
+            while IFS= read -r line; do printf 'got: %s\r\n' "$line"; done
+        "#},
     )?;
     let scenario = dir.join("scenario.txt");
     std::fs::write(
         &scenario,
-        "wait \"ready\"\ntype \"hello\\r\"\nwait \"got: hello\"\nshot one\nkey w o enter\nshot two\n",
+        indoc! {r#"
+            wait "ready"
+            type "hello\r"
+            wait "got: hello"
+            shot one
+            key w o enter
+            shot two
+        "#},
     )?;
     let output = Command::new(env!("CARGO_BIN_EXE_ghostshot"))
         .args(["-x", &format!("bash {}", app.display()), "--size", "30x4"])
@@ -466,16 +483,29 @@ fn runs_a_scenario() -> eyre::Result<()> {
     for (name, screen, theme) in [
         (
             "one",
-            "ready ?62;22\r\nhello\r\ngot: hello",
+            indoc! {"
+                ready ?62;22
+                hello
+                got: hello"},
             "Catppuccin Mocha",
         ),
         (
             "one-light",
-            "ready ?62;22\r\nhello\r\ngot: hello",
+            indoc! {"
+                ready ?62;22
+                hello
+                got: hello"},
             "Catppuccin Latte",
         ),
         // The fifth line scrolls the first off the four rows.
-        ("two", "got: hello\r\nwo\r\ngot: wo", "Catppuccin Mocha"),
+        (
+            "two",
+            indoc! {"
+                got: hello
+                wo
+                got: wo"},
+            "Catppuccin Mocha",
+        ),
     ] {
         let image = std::fs::read(dir.join(format!("{name}.png")))?;
         let args = ["-", "--size", "30x4", "--theme", theme];
@@ -566,7 +596,14 @@ fn lets_the_program_act_on_input_after_the_last_shot() -> eyre::Result<()> {
         std::fs::remove_file(&marker)?;
     }
     let scenario = dir.join("scenario.txt");
-    std::fs::write(&scenario, "wait \"running\"\nshot running\nkey q\n")?;
+    std::fs::write(
+        &scenario,
+        indoc! {r#"
+            wait "running"
+            shot running
+            key q
+        "#},
+    )?;
     let command = format!(
         // Once it quits, the program closes the terminal and cleans up before it exits.
         "bash -c 'printf running; read -rsn1 key; exec <&- >&- 2>&-; sleep 0.6; \
@@ -594,8 +631,10 @@ fn settles_on_frames_a_viewer_sees() -> eyre::Result<()> {
     let script = Path::new(env!("CARGO_TARGET_TMPDIR")).join("held.sh");
     std::fs::write(
         &script,
-        "printf '\\033[?2026hready'; sleep 0.7; printf '\\033[?2026l'; sleep 0.1\n\
-         printf '\\rfinal'; sleep 5\n",
+        indoc! {r"
+            printf '\033[?2026hready'; sleep 0.7; printf '\033[?2026l'; sleep 0.1
+            printf '\rfinal'; sleep 5
+        "},
     )?;
     let command = format!("bash {}", script.display());
     let image = render("held", &["-x", &command, "--size", "10x1"])?;
@@ -612,7 +651,13 @@ fn keeps_steps_to_the_timeout() -> eyre::Result<()> {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("steps");
     std::fs::create_dir_all(&dir)?;
     let keys = dir.join("keys.txt");
-    std::fs::write(&keys, "key a\nshot keys\n")?;
+    std::fs::write(
+        &keys,
+        indoc! {"
+            key a
+            shot keys
+        "},
+    )?;
     let burst = "sh -c 'head -c 4000000 /dev/zero | tr \"\\0\" a; sleep 5'";
     let keys = keys.to_str().ok_or_eyre("path")?;
     let started = std::time::Instant::now();
@@ -664,7 +709,13 @@ fn keeps_steps_to_the_timeout() -> eyre::Result<()> {
 #[googletest::test]
 fn refuses_shots_that_collide() -> eyre::Result<()> {
     let scenario = Path::new(env!("CARGO_TARGET_TMPDIR")).join("collide.txt");
-    std::fs::write(&scenario, "shot a\nshot A-light\n")?;
+    std::fs::write(
+        &scenario,
+        indoc! {"
+            shot a
+            shot A-light
+        "},
+    )?;
     let args = [
         "-x",
         "no-such-command",
@@ -754,7 +805,14 @@ fn window() -> eyre::Result<()> {
 #[googletest::test]
 fn guesses_the_size_lines_need() -> eyre::Result<()> {
     for (name, output, size) in [
-        ("lines", "ab\n\x1b[31mabcd\x1b[0m\n", "4x2"),
+        (
+            "lines",
+            indoc! {"
+                ab
+                \x1b[31mabcd\x1b[0m
+            "},
+            "4x2",
+        ),
         // grep erases after each match, and an erase reaches the cell under the cursor.
         ("grep", "a\x1b[01;31m\x1b[Kmatch\x1b[m\x1b[K rest\n", "11x1"),
         ("erase", "AB\x1b[K\n", "3x1"),

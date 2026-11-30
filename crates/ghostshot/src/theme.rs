@@ -82,6 +82,7 @@ fn parse_line(line: &str, colors: &mut Colors) -> eyre::Result<()> {
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
+    use indoc::indoc;
 
     use super::*;
     use crate::grid::Rgb;
@@ -143,13 +144,23 @@ mod tests {
     /// A theme file sets any of the 256 palette entries, in Ghostty's color syntax.
     #[googletest::test]
     fn parses_ghostty_theme_syntax() -> eyre::Result<()> {
-        let text = "# a comment\n\npalette = 240=#d0d7de\nbackground=white\ncursor-color = #000\n";
+        let text = indoc! {"
+            # a comment
+
+            palette = 240=#d0d7de
+            background=white
+            cursor-color = #000
+        "};
         let colors = parse(text.lines(), &DEFAULTS)?;
         expect_that!(colors.palette[240], some(eq(hex(0xd0_d7_de))));
         expect_that!(colors.background, eq(hex(0xff_ff_ff)));
         expect_that!(colors.foreground, eq(DEFAULTS.foreground));
 
-        let error = parse("palette = 0=#000\nbold-color = #fff\n".lines(), &DEFAULTS)
+        let text = indoc! {"
+            palette = 0=#000
+            bold-color = #fff
+        "};
+        let error = parse(text.lines(), &DEFAULTS)
             .err()
             .map(|err| format!("{err:#}"));
         expect_that!(

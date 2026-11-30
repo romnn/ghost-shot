@@ -128,8 +128,8 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
         (None, Some(input)) => replay_all(&read(input)?, cli, &variants)?,
         (None, None) => eyre::bail!("give an input file or a command to --execute"),
     };
-    for (path, png) in pngs {
-        std::fs::write(&path, png)
+    for Png { path, bytes } in pngs {
+        std::fs::write(&path, bytes)
             .wrap_err_with(|| format!("failed to write {}", path.display()))?;
     }
     Ok(())
@@ -176,17 +176,36 @@ fn variant(cli: &Cli, config: &Config, shot: &Shot<'_>) -> eyre::Result<Variant>
     })
 }
 
+/// An image to write and where it goes.
+struct Png {
+    path: PathBuf,
+    bytes: Vec<u8>,
+}
+
+/// A step of a scenario and, for a shot, the file each variant's image goes to, in the order of
+/// the variants.
+struct Planned<'s> {
+    step: &'s Step,
+    outputs: Vec<PathBuf>,
+}
+
+/// A screen captured for one variant, to draw once the command is done.
+struct Capture<'v> {
+    output: PathBuf,
+    grid: Grid,
+    variant: &'v Variant,
+}
+
 /// Replays recorded output once per variant, and renders each.
-fn replay_all(
-    output: &[u8],
-    cli: &Cli,
-    variants: &[Variant],
-) -> eyre::Result<Vec<(PathBuf, Vec<u8>)>> {
+fn replay_all(output: &[u8], cli: &Cli, variants: &[Variant]) -> eyre::Result<Vec<Png>> {
     variants
         .iter()
         .map(|variant| {
             let grid = replay(output, cli.size, &variant.setup())?;
-            Ok((variant.output.clone(), render_png(&grid, variant, cli)?))
+            Ok(Png {
+                path: variant.output.clone(),
+                bytes: render_png(&grid, variant, cli)?,
+            })
         })
         .collect()
 }
@@ -199,7 +218,7 @@ fn execute(
     command: &str,
     themes: &[ThemeChoice],
     variants: &[Variant],
-) -> eyre::Result<Vec<(PathBuf, Vec<u8>)>> {
+) -> eyre::Result<Vec<Png>> {
     let argv = shell_words::split(command)
         .map_err(|err| eyre::eyre!("--execute {command:?} does not split into words: {err}"))?;
     let command = pty::Command {
@@ -244,12 +263,12 @@ fn execute(
 
     let colors: Vec<Colors> = variants.iter().map(|variant| variant.colors).collect();
     let mut session = Session::start(&command, size, &first.setup(), cli.timeout, None)?;
-    let mut shots = Vec::new();
+    let mut captures = Vec::new();
     // The shots' kitty images stay alive until they are drawn, so they share one budget; a
     // snapshot shares the images of the one before it that did not change.
     let mut kept: Vec<Rc<Image>> = Vec::new();
     let mut cells = 0;
-    for (step, outputs) in plan {
+    for Planned { step, outputs } in plan {
         if !matches!(step, Step::Shot(_)) {
             session.run(step)?;
             continue;
@@ -272,7 +291,13 @@ fn execute(
         if pixels > MAX_PIXELS || cells > MAX_KEPT_CELLS {
             eyre::bail!("the shots are more than ghostshot keeps until it draws them; take fewer");
         }
-        shots.push((outputs, grids));
+        for ((output, grid), variant) in outputs.into_iter().zip(grids).zip(variants) {
+            captures.push(Capture {
+                output,
+                grid,
+                variant,
+            });
+        }
     }
     // Input after the last shot, such as a key that quits, is meant to be acted on; otherwise
     // the command is stopped right away.
@@ -282,13 +307,15 @@ fn execute(
         session.wind_down()?;
     }
     // Images are drawn once the command is done, so drawing never keeps it waiting.
-    let mut pngs = Vec::new();
-    for (outputs, grids) in shots {
-        for ((output, grid), variant) in outputs.into_iter().zip(grids).zip(variants) {
-            pngs.push((output, render_png(&grid, variant, cli)?));
-        }
-    }
-    Ok(pngs)
+    captures
+        .into_iter()
+        .map(|capture| {
+            Ok(Png {
+                bytes: render_png(&capture.grid, capture.variant, cli)?,
+                path: capture.output,
+            })
+        })
+        .collect()
 }
 
 /// Pairs each step with the files it writes, one per variant for a shot, all known before the
@@ -298,12 +325,15 @@ fn plan<'s>(
     themes: &[ThemeChoice],
     variants: &[Variant],
     steps: &'s [Step],
-) -> eyre::Result<Vec<(&'s Step, Vec<PathBuf>)>> {
+) -> eyre::Result<Vec<Planned<'s>>> {
     let mut plan = Vec::with_capacity(steps.len());
     let mut taken = Vec::new();
     for step in steps {
         let Step::Shot(name) = step else {
-            plan.push((step, Vec::new()));
+            plan.push(Planned {
+                step,
+                outputs: Vec::new(),
+            });
             continue;
         };
         let outputs: Vec<PathBuf> = if name.is_empty() {
@@ -329,7 +359,7 @@ fn plan<'s>(
             }
             taken.push(key);
         }
-        plan.push((step, outputs));
+        plan.push(Planned { step, outputs });
     }
     Ok(plan)
 }

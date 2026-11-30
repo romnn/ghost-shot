@@ -27,6 +27,12 @@ const POLL: Duration = Duration::from_millis(50);
 /// quits it, before it is stopped.
 const GRACE: Duration = Duration::from_secs(1);
 
+/// Everything a command wrote, up to a limit.
+struct Transcript {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
 /// A running command and the terminal it writes to.
 pub struct Session {
     pty: Pty,
@@ -36,7 +42,7 @@ pub struct Session {
     timeout: Duration,
     /// Everything the command wrote, kept only when asked for, up to its limit; a transcript is
     /// all such a session captures, so it keeps no frames.
-    transcript: Option<(Vec<u8>, usize)>,
+    transcript: Option<Transcript>,
     /// The frame a viewer sees: the screen after the last output read outside a synchronized
     /// update.
     frame: Grid,
@@ -65,8 +71,8 @@ impl Session {
             .env
             .iter()
             .rev()
-            .find(|(key, _)| key == "TERM")
-            .and_then(|(_, value)| value.to_str())
+            .find(|variable| variable.name == "TERM")
+            .and_then(|variable| variable.value.to_str())
             .unwrap_or("xterm-256color");
         let terminal = Terminal::running(size, setup, term)?;
         let frame = terminal.grid()?;
@@ -76,7 +82,10 @@ impl Session {
             terminal,
             deadline,
             timeout,
-            transcript: transcript.map(|limit| (Vec::new(), limit)),
+            transcript: transcript.map(|limit| Transcript {
+                bytes: Vec::new(),
+                limit,
+            }),
             frame,
             shown_at: Instant::now(),
             held: false,
@@ -97,7 +106,10 @@ impl Session {
             "end; give --size to capture a program that keeps running",
             |session| Ok(session.exited()?.then_some(())),
         )?;
-        Ok(self.transcript.map(|(bytes, _)| bytes).unwrap_or_default())
+        Ok(self
+            .transcript
+            .map(|transcript| transcript.bytes)
+            .unwrap_or_default())
     }
 
     /// Runs a step other than a shot, which [`Session::shot`] takes.
@@ -275,9 +287,9 @@ impl Session {
                 "the command changed the terminal's size, which a screenshot cannot follow"
             );
         }
-        if let Some((transcript, limit)) = &mut self.transcript {
-            transcript.extend_from_slice(&bytes);
-            if transcript.len() > *limit {
+        if let Some(Transcript { bytes: kept, limit }) = &mut self.transcript {
+            kept.extend_from_slice(&bytes);
+            if kept.len() > *limit {
                 eyre::bail!("the command wrote more than {limit} bytes");
             }
             return Ok(true);

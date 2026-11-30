@@ -1,7 +1,6 @@
 //! A command running in a pseudo-terminal, with its output and input on threads of their own so
 //! that the one thread owning the terminal never blocks on either.
 
-use std::ffi::OsString;
 use std::io::{Read as _, Write as _};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender, TrySendError};
@@ -10,7 +9,7 @@ use std::time::Instant;
 use color_eyre::eyre::{self, WrapErr as _};
 use portable_pty::{Child, CommandBuilder, ExitStatus, MasterPty, PtySize, native_pty_system};
 
-use crate::cli::Size;
+use crate::cli::{EnvVar, Size};
 
 /// How many chunks of output may wait to be read, so a flood of output waits for the terminal
 /// instead of filling memory.
@@ -24,7 +23,7 @@ pub struct Command<'a> {
     /// The program and its arguments.
     pub argv: &'a [String],
     /// Variables set over ghostshot's own environment, after `TERM` and `COLORTERM`.
-    pub env: &'a [(OsString, OsString)],
+    pub env: &'a [EnvVar],
     pub cwd: Option<&'a PathBuf>,
 }
 
@@ -86,8 +85,8 @@ impl Pty {
         builder.args(args);
         builder.env("TERM", "xterm-256color");
         builder.env("COLORTERM", "truecolor");
-        for (key, value) in command.env {
-            builder.env(key, value);
+        for EnvVar { name, value } in command.env {
+            builder.env(name, value);
         }
         builder.cwd(cwd);
         let child = pair
