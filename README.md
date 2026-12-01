@@ -189,6 +189,9 @@ comment, and strings take the escapes `\e`, `\r`, `\n`, `\t`, `\\`, `\"` and `\x
 `TERM` is `xterm-256color` and `COLORTERM` `truecolor`; `--env` sets more. The command is split into
 words as a shell does but run without one, so shell syntax needs `sh -c "…"`.
 
+[Capturing a running command](https://romnn.github.io/ghost-shot/docs/running-commands/) explains why a capture hangs or fails, and
+[Writing scenarios](https://romnn.github.io/ghost-shot/docs/scenarios/) what each step does exactly.
+
 ## Themes
 
 `--theme` takes any theme from [Ghostty's collection](crates/ghost-shot/themes/ghostty-themes.txt),
@@ -211,18 +214,20 @@ variant added, `styles-light.png`, ready for a `<picture>` with the first as its
 
 Ghostty's themes set the 16 base colors. A theme file can set any of the 256, such as
 `palette = 240=#d0d7de` for a lighter gray in a light image. Truecolor stays as recorded.
+[Themes](https://romnn.github.io/ghost-shot/docs/themes/) shows how to write one.
 
 ## Config
 
 `-c` reads freeze's JSON, from a file or one of the presets `base` and `full`, or `user` for
-`$XDG_CONFIG_HOME/ghost-shot/user.json` (`~/.config` by default). Flags win over it, one option at a time. A `variants` object sets
-options for one theme variant's image:
+`$XDG_CONFIG_HOME/ghost-shot/user.json` (`~/.config` by default). Flags win over it, one option at
+a time. A `variants` object sets options for one theme variant's image:
 
 ```json
 {
     "theme": { "dark": "GitHub Dark High Contrast", "light": "Catppuccin Latte" },
     "window": true,
     "border": { "radius": 8 },
+    "margin": 40,
     "shadow": { "blur": 20, "color": "#00000066" },
     "variants": { "light": { "shadow": { "color": "#0000001f" } } }
 }
@@ -236,6 +241,8 @@ ghost-shot screen.ansi -c docs.json -o screen.png
 freeze's configs load with their keys for code, such as `language`, ignored. Their `theme` names a
 syntax theme: freeze's default `charm` is ignored too, and any other one needs replacing with a
 terminal theme. Without `-c`, no config is read.
+[Configuration files](https://romnn.github.io/ghost-shot/docs/configuration/) shows how presets,
+files, variants and flags layer.
 
 ## Fonts
 
@@ -260,9 +267,10 @@ ghost-shot styles.ansi --font Iosevka-Regular.ttf --font Iosevka-Bold.ttf -o sty
 ```
 
 JetBrains Mono and [DejaVu Sans Mono](https://dejavu-fonts.github.io) are the fallbacks for
-symbols a family lacks, and `--font.fallback` adds more, such as a CJK or color emoji font. A character no font has
-fails the run unless `--allow-missing-glyphs` draws it blank. The fonts' licenses are in
+symbols a family lacks, and `--font.fallback` adds more, such as a CJK or color emoji font. A
+character no font has fails the run unless `--allow-missing-glyphs` draws it blank. The fonts' licenses are in
 [`crates/ghost-shot/fonts/`](crates/ghost-shot/fonts).
+[Fonts and missing characters](https://romnn.github.io/ghost-shot/docs/fonts/) covers the fallback order and fonts for CJK and emoji.
 
 ## SVG
 
@@ -272,10 +280,12 @@ An output ending in `.svg` writes the same image as SVG, at the PNG's size in pi
 ghost-shot styles.ansi -o styles.svg
 ```
 
-Text is drawn as glyph outlines, each defined once, so the SVG looks the same in every viewer
-without fonts, but its text cannot be selected. Kitty images and color emoji are embedded as PNG.
+Text is drawn as glyph outlines, each defined once, so the SVG needs no installed fonts, but its
+text cannot be selected. Kitty images and color emoji are embedded as PNG.
 An SVG carries the outlines of the glyphs it shows: the built-in fonts' licenses allow that, and a
 font of your own must too.
+[SVG output](https://romnn.github.io/ghost-shot/docs/svg/) covers how viewers draw it and its file
+size.
 
 ## Compared to freeze
 

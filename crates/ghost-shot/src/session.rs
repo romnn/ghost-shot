@@ -33,6 +33,26 @@ struct Transcript {
     limit: usize,
 }
 
+/// The command did not do what a step waited for before the timeout.
+#[derive(Debug)]
+struct Timeout {
+    what: String,
+    timeout: Duration,
+}
+
+impl std::fmt::Display for Timeout {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let Self { what, timeout } = self;
+        write!(
+            formatter,
+            "the command did not {what} within the {}s timeout",
+            timeout.as_secs_f32()
+        )
+    }
+}
+
+impl std::error::Error for Timeout {}
+
 /// A running command and the terminal it writes to.
 pub struct Session {
     pty: Pty,
@@ -102,10 +122,15 @@ impl Session {
     /// Returns an error when the command does not end before the timeout, fails, or writes more
     /// than the transcript's limit.
     pub fn finish(mut self) -> eyre::Result<Vec<u8>> {
-        self.drive_until(
-            "end; give --size to capture a program that keeps running",
-            |session| Ok(session.exited()?.then_some(())),
-        )?;
+        self.drive_until("end", |session| Ok(session.exited()?.then_some(())))
+            .map_err(|err| {
+                // Only a command still running at the timeout wants --size.
+                if err.is::<Timeout>() {
+                    err.wrap_err("give --size to capture a program that keeps running")
+                } else {
+                    err
+                }
+            })?;
         Ok(self
             .transcript
             .map(|transcript| transcript.bytes)
@@ -205,10 +230,11 @@ impl Session {
                 return Ok(value);
             }
             if Instant::now() >= self.deadline {
-                eyre::bail!(
-                    "the command did not {what} within the {}s timeout",
-                    self.timeout.as_secs_f32()
-                );
+                return Err(Timeout {
+                    what: what.to_owned(),
+                    timeout: self.timeout,
+                }
+                .into());
             }
             // A condition that waits for a time sets the turn to end then.
             let wake = std::mem::replace(&mut self.wake, Instant::now() + POLL);
