@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.1.0
+
 - Prebuilt binaries for Linux, macOS and Windows on each release, and a Homebrew cask.
 - SVG output for an `-o` ending in `.svg`: the PNG's image as vectors, with each glyph's outline
   defined once, kitty images and color glyphs embedded as PNG, and the shadow as an SVG blur.
