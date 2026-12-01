@@ -224,9 +224,10 @@ cell size in pixels, 17 by 34 with the defaults. That screen is checked before `
 ghost-shot: the image would be 15380 by 30680 pixels, more than ghost-shot draws
 ```
 
-The finished image, with its padding, margin and window, is too large. For a command run with
-`--size`, this is the only check on the screen's size, so `--width` and `--height` can crop a large
-screen until the image fits.
+The finished image, with its padding, margin and window, is too large. A command run with `--size`
+skips the check a replayed screen gets before cropping, so `--width` and `--height` can crop a large
+screen until the image fits. Its terminal still has limits of its own: the terminal's size in
+pixels, cells times cell size, must fit what a terminal reports (65,535 pixels across and down).
 
 ```text
 ghost-shot: the kitty images are more pixels than ghost-shot draws
@@ -387,7 +388,8 @@ ghost-shot: failed to write docs/shots/less.png: No such file or directory (os e
 ```
 
 The directory of `-o` does not exist, or the name is taken by a directory. `ghost-shot` creates no
-directories, so create it first.
+directories, so create a missing one first; when a directory already has the image's name, choose
+another `-o`.
 
 Images are written one after another, so the images before the one that failed are already
 written, such as `status.png` when `status-light.png` is a directory:

@@ -92,7 +92,8 @@ Programs ask the terminal for the cursor's position, its size, its modes and its
 for the answer. `ghost-shot` answers these as Ghostty does, including two answers of its own:
 
 - **The color scheme** is dark or light by the first image's background, as Ghostty decides it.
-  That is its theme's background, or `--background` when one is given.
+  That is the background its options resolve to: its theme's, unless a config or `--background`
+  sets one.
 - **The terminal's name** is the value of `TERM`, so `--env TERM=xterm-ghostty` reports Ghostty's
   own name. The program then needs that name's terminfo entry installed.
 

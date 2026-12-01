@@ -59,6 +59,8 @@ options of its own, such as a lighter shadow for the light image:
 ```json {title="docs.json"}
 {
     "theme": { "dark": "Nord", "light": "Catppuccin Latte" },
+    "margin": 30,
+    "shadow": { "blur": 12, "y": 6, "color": "#00000066" },
     "variants": { "light": { "shadow": { "color": "#0000001f" } } }
 }
 ```

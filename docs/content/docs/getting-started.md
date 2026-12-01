@@ -143,7 +143,7 @@ freeze's window flags draw a window around the screen. A shadow is drawn inside 
 needs a margin to show:
 
 ```bash
-ghost-shot status.ansi -o status.png --window --border.radius 8 \
+ghost-shot status.ansi -o status-window.png --window --border.radius 8 \
     --margin 30 --shadow.blur 12 --shadow.y 6 --shadow.color '#00000066'
 ```
 
