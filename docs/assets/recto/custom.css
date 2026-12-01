@@ -1,0 +1,322 @@
+/* ghost-shot's landing page (layouts/home.html): the name set in Geist Mono, the font ghost-shot
+   draws with, the install commands as plain rows, and one of its screenshots as the page's picture. */
+
+.landing.intro {
+    max-width: 72rem;
+}
+
+/* Text, install rows and code share one column, about the theme's measure; only the screenshot
+   and, on a wide screen, the steps of "How it works" run wider. */
+.intro__text,
+.intro__get,
+.intro .prose > * {
+    max-width: 40rem;
+}
+
+.intro .prose ol code {
+    white-space: nowrap;
+}
+
+/* Where there is room, the install commands stand beside the text, their last row level with its
+   last line, so the screenshot starts higher. */
+@media (min-width: 80rem) {
+    .intro__header {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 28rem;
+        align-items: end;
+        gap: 3rem;
+    }
+
+    .intro__detail {
+        margin-bottom: 0;
+    }
+
+    /* Below the screenshot, the three steps stand side by side, as wide as it. */
+    .intro .prose > ol {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 2.5rem;
+        max-width: none;
+    }
+}
+
+.intro__header {
+    margin: 2.5rem 0 2.25rem;
+}
+
+/* "Copy page" sits at the right end of the install commands, clear of their top rule. */
+.intro__get > .page-tools {
+    margin: 0 0 1.75rem;
+}
+
+.intro__get .commands {
+    clear: right;
+}
+
+.intro__title {
+    margin: 0 0 1rem;
+    font-family: var(--font-mono);
+    font-size: 3rem;
+    font-weight: 600;
+    line-height: 1.05;
+    letter-spacing: -0.045em;
+}
+
+.intro__lead {
+    margin: 0 0 0.6rem;
+    font-size: 1.4rem;
+    line-height: 1.4;
+    letter-spacing: -0.01em;
+}
+
+.intro__lead strong {
+    font-weight: 650;
+}
+
+.intro__detail {
+    margin: 0 0 1.75rem;
+    color: var(--muted);
+    font-size: 1.05rem;
+    line-height: 1.55;
+}
+
+/* Shell commands as plain rows with a copy button: the install commands, with a column naming
+   each way to install, and the one-line commands of the pages (the `command` shortcode). */
+.commands {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    margin: 1rem 0;
+    border-top: 1px solid var(--gray-200);
+}
+
+.commands--labeled {
+    grid-template-columns: max-content minmax(0, 1fr) auto;
+}
+
+.command {
+    display: contents;
+}
+
+.command > * {
+    display: flex;
+    align-items: center;
+    min-height: 2.6rem;
+    border-bottom: 1px solid var(--gray-200);
+}
+
+.command__via {
+    padding-right: 1.25rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+/* `.prose` raises the specificity over the theme's inline code style. */
+.command code,
+.prose .command code {
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 0;
+    background: none;
+    white-space: nowrap;
+    font-family: var(--font-mono);
+    font-size: 0.875rem;
+}
+
+/* The copy button is part of its row: no box of its own, and the row's divider runs under it. */
+.command .icon-button {
+    justify-content: center;
+    border-style: solid;
+    border-width: 0 0 1px;
+    border-radius: 0;
+    background: none;
+    color: var(--muted);
+}
+
+.command .icon-button:hover {
+    color: var(--accent);
+}
+
+.command .icon {
+    width: 15px;
+    height: 15px;
+}
+
+.intro__install {
+    margin: 0;
+}
+
+/* A one-line command in a page's text is a code block without a header, the copy button at its
+   end, as the theme's multi-line blocks have it. */
+.prose .commands {
+    padding: 0 0.25rem 0 1rem;
+    border: 1px solid var(--gray-200);
+    border-radius: var(--radius);
+    background: var(--code-background);
+}
+
+.prose .command > * {
+    border-bottom: 0;
+}
+
+.prose .command .icon-button {
+    border: 0;
+}
+
+.intro__source {
+    margin: 0.75rem 0 0;
+    color: var(--muted);
+    font-size: 0.875rem;
+}
+
+/* The screenshot is a window with its own shadow and transparent margin, so it needs no frame. */
+.intro__shot {
+    margin: 0 0 3rem;
+}
+
+.intro__shot img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.intro__shot figcaption {
+    margin-top: 0.25rem;
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.intro__shot figcaption code {
+    padding: 0;
+    background: none;
+    color: inherit;
+    font-family: var(--font-mono);
+    font-size: inherit;
+}
+
+/* Only a phone scrolls the screenshot, so only a phone says so. */
+.intro__hint {
+    display: none;
+}
+
+/* The example's two images side by side under the command that writes them. */
+.intro .prose .shots {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-bottom: 0.25rem;
+}
+
+.intro .prose .shots-caption {
+    color: var(--muted);
+    font-size: 0.85rem;
+}
+
+.intro .prose .shots img {
+    width: calc(50% - 0.5rem);
+    min-width: 16rem;
+    max-width: 338px;
+    /* The light window's gray would otherwise blend into the code block above it. */
+    outline: 1px solid var(--gray-200);
+    border-radius: 8px;
+}
+
+/* Pictures with a light and a dark version, the screenshot and the example's output, follow the
+   page's color scheme: the system's, or the one picked in the theme. */
+.only-dark {
+    display: none !important;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) .only-light {
+        display: none !important;
+    }
+
+    :root:not([data-theme="light"]) .only-dark {
+        display: block !important;
+    }
+}
+
+:root[data-theme="dark"] .only-light {
+    display: none !important;
+}
+
+:root[data-theme="dark"] .only-dark {
+    display: block !important;
+}
+
+/* The dark window would blend into the dark page without a faint edge and a shadow, which follow
+   its rounded corners. */
+.intro__shot--dark {
+    filter: drop-shadow(0 0 1px rgb(255 255 255 / 40%)) drop-shadow(0 12px 28px rgb(0 0 0 / 60%));
+}
+
+@media (max-width: 40rem) {
+    /* The title keeps its line to itself; the guides keep "Copy page". */
+    .intro__get > .page-tools {
+        display: none;
+    }
+
+    /* A command too long for a phone wraps instead of running under its copy button. */
+    .prose .command code {
+        white-space: pre-wrap;
+        overflow-wrap: break-word;
+        padding: 0.5rem 0;
+    }
+
+    .intro__header {
+        margin: 0.5rem 0 1.75rem;
+    }
+
+    .intro__detail {
+        margin-bottom: 1.25rem;
+    }
+
+    .intro__source {
+        font-size: 0.8rem;
+    }
+
+    .intro__title {
+        font-size: 2.4rem;
+    }
+
+    .intro__lead {
+        font-size: 1.2rem;
+    }
+
+    /* A phone keeps the screenshot at a readable size, and it scrolls sideways. */
+    .intro__frame {
+        overflow-x: auto;
+        /* The fading right edge says that the picture goes on, sideways. */
+        mask-image: linear-gradient(to right, #000 calc(100% - 4rem), transparent);
+    }
+
+    .intro__shot img {
+        width: 1000px;
+        max-width: none;
+    }
+
+    .intro .prose .shots img {
+        width: 100%;
+    }
+
+    .intro__hint {
+        display: inline;
+    }
+
+    /* Each install row's label sits above its command, which then has the row's full width. */
+    .commands--labeled {
+        grid-template-columns: minmax(0, 1fr) auto;
+    }
+
+    .command__via {
+        grid-column: 1 / -1;
+        min-height: 0;
+        padding-top: 0.6rem;
+        border-bottom: 0;
+        font-size: 0.75rem;
+    }
+
+    .command code {
+        font-size: 0.75rem;
+    }
+}

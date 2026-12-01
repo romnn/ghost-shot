@@ -1,0 +1,43 @@
+{{- /* ghost-shot's landing page: what it is, how to install it, and one of its screenshots, in
+       place of the theme's hero with its links. */ -}}
+{{- define "main" }}
+<div class="landing intro">
+  {{- with .Params.intro }}
+  <header class="intro__header">
+    <div class="intro__text">
+      <h1 class="intro__title">{{ $.Title }}</h1>
+      <p class="intro__lead">{{ $.RenderString .lead }}</p>
+      <p class="intro__detail">{{ $.RenderString .detail }}</p>
+    </div>
+    <div class="intro__get">
+      {{- partial "recto/page-tools.html" $ }}
+      <div class="commands commands--labeled intro__install">
+        {{- range .install }}
+        <div class="command">
+          <span class="command__via">{{ .via }}</span>
+          <code>{{ .command }}</code>
+          <button type="button" class="icon-button" data-copy="{{ .command }}" aria-label="Copy the {{ .via }} command">{{ partial "recto/icon.html" "copy" }}{{ partial "recto/icon.html" "check" }}</button>
+        </div>
+        {{- end }}
+      </div>
+      <p class="intro__source">{{ $.RenderString .source }}</p>
+    </div>
+  </header>
+  {{- with .screenshot }}
+  {{- $light := resources.Get .light }}
+  {{- $dark := resources.Get .dark }}
+  <figure class="intro__shot">
+    {{- /* A narrow screen scrolls the picture sideways inside this frame. */}}
+    <div class="intro__frame">
+      <img class="only-light" src="{{ $light.RelPermalink }}" alt="{{ .alt }}" width="{{ $light.Width }}" height="{{ $light.Height }}">
+      <img class="only-dark intro__shot--dark" src="{{ $dark.RelPermalink }}" alt="{{ .alt }}" width="{{ $dark.Width }}" height="{{ $dark.Height }}">
+    </div>
+    <figcaption><span class="intro__hint">Scroll sideways for more. </span>{{ $.RenderString .caption }}</figcaption>
+  </figure>
+  {{- end }}
+  {{- end }}
+  <div class="prose">
+    {{ .Content }}
+  </div>
+</div>
+{{- end }}

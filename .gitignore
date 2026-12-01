@@ -5,3 +5,8 @@
 
 # goreleaser output
 goreleaser-dist/
+
+# The documentation site Hugo builds.
+/docs/public/
+/docs/resources/
+/docs/.hugo_build.lock

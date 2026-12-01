@@ -102,10 +102,13 @@ impl Session {
     /// Returns an error when the command does not end before the timeout, fails, or writes more
     /// than the transcript's limit.
     pub fn finish(mut self) -> eyre::Result<Vec<u8>> {
-        self.drive_until(
-            "end; give --size to capture a program that keeps running",
-            |session| Ok(session.exited()?.then_some(())),
-        )?;
+        if let Err(err) = self.drive_until("end", |session| Ok(session.exited()?.then_some(()))) {
+            // Only a command still running at the timeout wants --size.
+            if Instant::now() >= self.deadline {
+                return Err(err.wrap_err("give --size to capture a program that keeps running"));
+            }
+            return Err(err);
+        }
         Ok(self
             .transcript
             .map(|transcript| transcript.bytes)
