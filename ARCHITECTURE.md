@@ -43,8 +43,8 @@ Its modules:
 - `options`: an image's options, resolved from the defaults, the config, its variant and the flags,
   each overriding the one before
   ([ADR 8](adr/0008-a-config-is-read-only-when-asked-for-and-flags-override-it-option-by-option.md)).
-- `theme`: Ghostty theme files and the built-in collection
-  ([ADR 7](adr/0007-themes-are-ghosttys-pinned-collection-and-the-first-variant-keeps-the-output-name.md)).
+- `theme`: Ghostty theme files, the built-in collection, and ghost-shot's own `default`
+  ([ADR 11](adr/0011-themes-are-ghosttys-pinned-collection-and-ghost-shots-own-default.md)).
 - `terminal`: the only module that touches libghostty-vt. It creates terminals, answers queries,
   encodes keys and reads a terminal into a `Grid`.
 - `size`: guesses the size line-oriented output needs when `--size` is not given.

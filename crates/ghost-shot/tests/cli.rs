@@ -128,6 +128,48 @@ fn writes_an_image_per_theme_variant() -> eyre::Result<()> {
     Ok(())
 }
 
+/// Without a theme, an image has `default`'s dark colors, and a config's `dark` and `light`
+/// variants of `default` write a dark and a light image.
+#[googletest::test]
+fn draws_the_default_theme_without_one() -> eyre::Result<()> {
+    let text = b"\x1b[41m  \x1b[0m\n";
+    let (output, plain) = ghost_shot("default", &["-"], text)?;
+    let plain = plain.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
+
+    // An image without a theme is the image of `--theme default` and of `--theme dark=default`.
+    for (name, theme) in [
+        ("default-named", "default"),
+        ("default-dark", "dark=default"),
+    ] {
+        let (_, image) = ghost_shot(name, &["-", "--theme", theme], text)?;
+        expect_that!(image.as_ref(), some(eq(&plain)), "{theme}");
+    }
+
+    // A config's two variants write the same dark image to --output, and the light one next to
+    // it.
+    let path = config(
+        "default-variants",
+        r#"{ "theme": { "dark": "default", "light": "default" } }"#,
+    )?;
+    let (_, dark) = ghost_shot("default-variants", &["-", "-c", &path], text)?;
+    expect_that!(dark.as_ref(), some(eq(&plain)));
+    let light_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("default-variants-light.png");
+    let light = std::fs::read(&light_path)?;
+    std::fs::remove_file(&light_path)?;
+
+    // Dark takes GitHub Dark High Contrast's red and background, and light the deeper red on Ayu
+    // Light's background.
+    for (png, red, background) in [
+        (&plain, [0xff, 0x94, 0x92, 255], [0x0a, 0x0c, 0x10, 255]),
+        (&light, [0xd1, 0x2f, 0x1b, 255], [0xf8, 0xf9, 0xfa, 255]),
+    ] {
+        let (pixels, width) = decode(png)?;
+        expect_that!(pixel(&pixels, width, 45, 45), some(eq(red)));
+        expect_that!(pixel(&pixels, width, 5, 5), some(eq(background)));
+    }
+    Ok(())
+}
+
 /// Variants that cannot be told apart by their file name are refused before anything is written.
 #[googletest::test]
 fn refuses_variants_without_distinct_names() -> eyre::Result<()> {

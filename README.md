@@ -127,7 +127,7 @@ Options:
       --timeout <DURATION>              How long `--execute` may take [default: 30s]
   -c, --config <CONFIG>                 A config: the preset `base` or `full`, `user`, or a file
       --size <COLSxROWS>                The terminal's size in cells, such as `80x24`
-      --theme <[VARIANT=]THEME>         A theme from Ghostty's collection or a theme file
+      --theme <[VARIANT=]THEME>         `default`, a theme from Ghostty's collection, or a theme file
   -b, --background <BACKGROUND>         The terminal's background and the window's color
   -m, --margin <MARGIN>                 Transparent space around the window in points [default: 0]
   -p, --padding <PADDING>               Space between the window's edge and the text [default: 20]
@@ -194,22 +194,27 @@ words as a shell does but run without one, so shell syntax needs `sh -c "…"`.
 
 ## Themes
 
-`--theme` takes any theme from [Ghostty's collection](crates/ghost-shot/themes/ghostty-themes.txt),
-by its exact name, or a [Ghostty theme file](https://ghostty.org/docs/features/theme). Repeat it to
-write a dark and a light image in one run:
+ghost-shot's own theme, `default`, colors every image that names no theme. Its dark variant is
+GitHub Dark High Contrast, and its light variant Ayu Light with a deeper red and yellow. Anyone who
+prefers other colors picks any theme from
+[Ghostty's collection](crates/ghost-shot/themes/ghostty-themes.txt) by its exact name, or a
+[Ghostty theme file](https://ghostty.org/docs/features/theme), per variant with `--theme` or a
+config's `theme`.
+
+Repeat `--theme` as `<variant>=<theme>` to write a dark and a light image in one run. `default`
+takes the variant its name says, and is dark without one:
 
 ```bash
-ghost-shot styles.ansi -o styles.png \
-    --theme dark="GitHub Dark High Contrast" --theme light="Catppuccin Latte"
+ghost-shot styles.ansi -o styles.png --theme dark=default --theme light=default
 ```
 
 The first theme is written to `-o`, here `styles.png`, and every other to the same name with its
 variant added, `styles-light.png`, ready for a `<picture>` with the first as its fallback:
 
 <p align="center">
-    <img width="45%" alt="bold, dim, italic, inverse, red and default text in GitHub Dark High Contrast" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/themes.png" />
+    <img width="45%" alt="bold, dim, italic, inverse, red and default text in default's dark variant" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/themes.png" />
     &nbsp;
-    <img width="45%" alt="the same text in Catppuccin Latte" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/themes-light.png" />
+    <img width="45%" alt="the same text in default's light variant" src="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/themes-light.png" />
 </p>
 
 Ghostty's themes set the 16 base colors. A theme file can set any of the 256, such as

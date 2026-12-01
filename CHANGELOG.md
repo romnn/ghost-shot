@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- A built-in theme of ghost-shot's own, `default`, with a dark variant, GitHub Dark High Contrast,
+  and a light one, Ayu Light with a deeper red and yellow, picked as `--theme dark=default --theme
+  light=default`. It is the new default, so an image without a theme changes from Ghostty's
+  default colors, white on `#282c34`, to GitHub Dark High Contrast. A theme file named `default`
+  is now given as `./default`.
+
 ## v0.1.0
 
 - Prebuilt binaries for Linux, macOS and Windows on each release, and a Homebrew cask.

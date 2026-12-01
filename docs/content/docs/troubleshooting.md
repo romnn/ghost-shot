@@ -328,6 +328,13 @@ ghost-shot: theme variants of a running command must draw cells of one size, so 
 The variants of a command run with `--execute` share one terminal. Move font options out of
 `variants` in the config, or run once per theme.
 
+```text
+ghost-shot: the theme `default` has a dark and a light variant, so it needs the variant name dark or light, not day
+```
+
+`default` takes the variant its name says, so name its variants `dark` and `light`, such as
+`--theme dark=default --theme light=default`.
+
 ## Configs and options
 
 ```text

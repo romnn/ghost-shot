@@ -1,6 +1,8 @@
 # 7. Themes are Ghostty's pinned collection, and the first variant keeps the output name
 
-**Status:** accepted · **Date:** 2026-11-30
+**Status:** superseded by
+[ADR 11](0011-themes-are-ghosttys-pinned-collection-and-ghost-shots-own-default.md) ·
+**Date:** 2026-11-30
 
 ## Context
 
