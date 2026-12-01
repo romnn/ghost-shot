@@ -1,11 +1,11 @@
 //! Entry points for the fuzz targets in `fuzz/`, compiled under cargo-fuzz's `--cfg fuzzing` and
 //! for the crate's tests, whose property tests check the same invariants.
 //!
-//! Each function takes one input, which ghostshot may accept or refuse with an error.
+//! Each function takes one input, which ghost-shot may accept or refuse with an error.
 //! It panics when an invariant breaks, which the fuzzer reports as a crash.
 //!
 //! A replayed screen's invariants: it has the size's rows and columns, each wide character is
-//! followed by its spacer, and its images hold all their pixels, within ghostshot's budget.
+//! followed by its spacer, and its images hold all their pixels, within ghost-shot's budget.
 
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -43,14 +43,14 @@ const ENVELOPES: [&[u8]; 3] = [
 ];
 
 thread_local! {
-    /// ghostshot's default image with the built-in fonts, loaded once per process.
+    /// ghost-shot's default image with the built-in fonts, loaded once per process.
     static VARIANT: Variant = default_variant();
 
     /// A cell no output has touched.
     static BLANK: Cell = blank();
 }
 
-/// Calls `f` with ghostshot's default image, whose fonts load once per process.
+/// Calls `f` with ghost-shot's default image, whose fonts load once per process.
 pub(crate) fn with_default_variant<T>(f: impl FnOnce(&Variant) -> T) -> T {
     VARIANT.with(f)
 }
@@ -61,7 +61,7 @@ pub(crate) fn with_default_variant<T>(f: impl FnOnce(&Variant) -> T) -> T {
               error to return"
 )]
 fn default_variant() -> Variant {
-    let cli = Cli::try_parse_from(["ghostshot", "-"]).expect("parse the default command line");
+    let cli = Cli::try_parse_from(["ghost-shot", "-"]).expect("parse the default command line");
     let shot = Shot {
         variant: None,
         theme: None,
@@ -76,7 +76,7 @@ fn default_variant() -> Variant {
 ///
 /// Panics when the screen breaks an invariant or does not draw.
 pub fn replay(output: &[u8]) {
-    VARIANT.with(|variant| {
+    with_default_variant(|variant| {
         let Ok(grid) = crate::replay(output, Some(REPLAY_SIZE), &variant.setup()) else {
             return;
         };
@@ -112,7 +112,7 @@ pub fn kitty(input: &[u8]) {
 }
 
 /// The screen [`kitty`] checks, with the cell size and colors of `setup`, or `None` when
-/// ghostshot refuses its input.
+/// ghost-shot refuses its input.
 fn kitty_screen(input: &[u8], setup: &Setup) -> Option<Grid> {
     let output = match input.split_first() {
         None | Some((0x1b, _)) => input.to_vec(),
@@ -132,7 +132,7 @@ fn kitty_screen(input: &[u8], setup: &Setup) -> Option<Grid> {
     Some(grid)
 }
 
-/// Replays output at the size ghostshot guesses for it and on a much wider screen of the same
+/// Replays output at the size ghost-shot guesses for it and on a much wider screen of the same
 /// height, and returns whether it guessed one.
 ///
 /// Every prefix of the output that ends between two characters or control sequences, and the

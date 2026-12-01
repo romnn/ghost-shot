@@ -77,19 +77,19 @@ tasks:
                     "https://deps.files.ghostty.org/ghostty-themes-{{.RELEASE}}.tgz"
                 echo "{{.SHA256}}  $dir/themes.tgz" | sha256sum -c --quiet
                 tar -xzf "$dir/themes.tgz" -C "$dir"
-                out=crates/ghostshot/themes/ghostty-themes.txt
+                out=crates/ghost-shot/themes/ghostty-themes.txt
                 : > "$out"
                 ls "$dir/ghostty" | LC_ALL=C sort | while IFS= read -r name; do
                     printf '# theme: %s\n' "$name" >> "$out"
                     # A theme may lack its final line feed, which would join it to the next header.
                     awk 1 "$dir/ghostty/$name" >> "$out"
                 done
-                curl -fsSL -o crates/ghostshot/themes/LICENSE \
+                curl -fsSL -o crates/ghost-shot/themes/LICENSE \
                     "https://raw.githubusercontent.com/mbadolato/iTerm2-Color-Schemes/{{.RELEASE}}/LICENSE"
 
     # cargo-fuzz builds for the triple its own binary was built for unless told otherwise, which
     # for mise's build of it is musl, so the tasks pass the host's.
-    # They turn AddressSanitizer off: ghostshot has no unsafe code and the Zig library is not
+    # They turn AddressSanitizer off: ghost-shot has no unsafe code and the Zig library is not
     # instrumented, while the sanitizer slows the renderer tenfold and its memory grows with every
     # terminal until libFuzzer stops for running out of it (fuzz/README.md).
     fuzz:*:
@@ -217,13 +217,13 @@ tasks:
                 aarch64|arm64) arch=arm64; zig_arch=aarch64; zig_sha={{.ZIG_SHA256_AARCH64}};
                 about_sha={{.CARGO_ABOUT_SHA256_AARCH64}} ;; *) echo "unsupported arch" >&2; exit 1 ;; esac;
                 rustup toolchain install stable --profile minimal --no-self-update; rustup default
-                stable; curl -sSfL
+                stable; curl -sSfL --retry 4 --retry-all-errors
                 "https://github.com/goreleaser/goreleaser/releases/download/v{{.GORELEASER_VERSION}}/goreleaser_Linux_${arch}.tar.gz"
                 | tar -xz -C /usr/local/bin goreleaser; zig_dir="zig-${zig_arch}-linux-{{.ZIG_VERSION}}";
-                for source in {{.ZIG_SOURCES}}; do curl -sSfL -o /tmp/zig.tar.xz
+                for source in {{.ZIG_SOURCES}}; do curl -sSfL --retry 4 --retry-all-errors -o /tmp/zig.tar.xz
                 "${source}/${zig_dir}.tar.xz" && echo "${zig_sha}  /tmp/zig.tar.xz" | sha256sum -c
                 --quiet && break; rm -f /tmp/zig.tar.xz; done; tar -xJf /tmp/zig.tar.xz -C /opt; export ZIG="/opt/${zig_dir}/zig";
-                about="cargo-about-{{.CARGO_ABOUT_VERSION}}-${zig_arch}-unknown-linux-musl"; curl -sSfL
+                about="cargo-about-{{.CARGO_ABOUT_VERSION}}-${zig_arch}-unknown-linux-musl"; curl -sSfL --retry 4 --retry-all-errors
                 -o /tmp/about.tar.gz
                 "https://github.com/EmbarkStudios/cargo-about/releases/download/{{.CARGO_ABOUT_VERSION}}/${about}.tar.gz";
                 echo "${about_sha}  /tmp/about.tar.gz" | sha256sum -c --quiet; tar -xzf

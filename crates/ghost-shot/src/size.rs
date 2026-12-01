@@ -241,7 +241,7 @@ mod tests {
     /// finds for its lines.
     fn renders_as_with_the_guessed_size(output: &Output) -> eyre::Result<()> {
         // The built-in fonts lack many characters, and the comparison only needs their cells.
-        let cli = Cli::try_parse_from(["ghostshot", "-", "--allow-missing-glyphs"])?;
+        let cli = Cli::try_parse_from(["ghost-shot", "-", "--allow-missing-glyphs"])?;
         fuzz::with_default_variant(|variant| {
             let setup = variant.setup();
             let size = guess(output.body.as_bytes(), &setup)?;

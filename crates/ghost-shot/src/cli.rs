@@ -46,11 +46,11 @@ pub struct Cli {
     pub timeout: Duration,
 
     /// Where to write the PNG, or SVG for a name ending in `.svg`.
-    #[arg(short, long, default_value = "ghostshot.png")]
+    #[arg(short, long, default_value = "ghost-shot.png")]
     pub output: PathBuf,
 
     /// A config in freeze's JSON: the preset `base` or `full`, `user` for
-    /// `$XDG_CONFIG_HOME/ghostshot/user.json` (`~/.config` by default), or a file.
+    /// `$XDG_CONFIG_HOME/ghost-shot/user.json` (`~/.config` by default), or a file.
     #[arg(short, long)]
     pub config: Option<String>,
 

@@ -1,4 +1,4 @@
-//! ghostshot turns terminal output into deterministic PNG images: libghostty-vt emulates the
+//! ghost-shot turns terminal output into deterministic PNG images: libghostty-vt emulates the
 //! terminal, and the screen is drawn in freeze's window with pinned fonts.
 //!
 //! The command line is the only interface (ADR 2); this library exists so the binary and the
@@ -62,7 +62,7 @@ const MAX_PIXELS: u64 = 1 << 25;
 /// screens.
 const MAX_KEPT_CELLS: usize = 2 * 1000 * 1000;
 
-/// The most bytes of output ghostshot reads.
+/// The most bytes of output ghost-shot reads.
 const MAX_INPUT_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Runs the command line with the process's arguments.
@@ -71,7 +71,7 @@ pub fn run() -> ExitCode {
     match screenshots(&cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("ghostshot: {err:#}");
+            eprintln!("ghost-shot: {err:#}");
             ExitCode::FAILURE
         }
     }
@@ -301,7 +301,7 @@ fn execute(
             .map(Vec::len)
             .sum::<usize>();
         if pixels > MAX_PIXELS || cells > MAX_KEPT_CELLS {
-            eyre::bail!("the shots are more than ghostshot keeps until it draws them; take fewer");
+            eyre::bail!("the shots are more than ghost-shot keeps until it draws them; take fewer");
         }
         for ((output, grid), variant) in outputs.into_iter().zip(grids).zip(variants) {
             captures.push(Capture {
@@ -431,7 +431,7 @@ fn replay(output: &[u8], size: Option<Size>, setup: &Setup) -> eyre::Result<Grid
         * u64::from(rows)
         * u64::from(setup.cell_height);
     if pixels > MAX_PIXELS {
-        eyre::bail!("a screen of {cols}x{rows} cells is more pixels than ghostshot draws");
+        eyre::bail!("a screen of {cols}x{rows} cells is more pixels than ghost-shot draws");
     }
     let mut terminal = Terminal::recorded(size, setup)?;
     terminal.write(output);

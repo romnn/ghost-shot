@@ -1,5 +1,5 @@
 [package]
-name = "ghostshot"
+name = "ghost-shot"
 description = "Deterministic terminal screenshots, built on libghostty-vt"
 version.workspace = true
 edition.workspace = true

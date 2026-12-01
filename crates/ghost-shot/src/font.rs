@@ -533,7 +533,7 @@ fn render(
     id: GlyphId,
 ) -> eyre::Result<Option<Image>> {
     if pixels > MAX_GLYPH_PIXELS {
-        eyre::bail!("a glyph would be larger than the {MAX_GLYPH_PIXELS} pixels ghostshot draws");
+        eyre::bail!("a glyph would be larger than the {MAX_GLYPH_PIXELS} pixels ghost-shot draws");
     }
     Ok(Render::new(&[source])
         .format(Format::Alpha)

@@ -8,6 +8,6 @@ const MAX_LEN: usize = 128;
 
 libfuzzer_sys::fuzz_target!(|output: &[u8]| {
     if output.len() <= MAX_LEN {
-        let _guessed = ghostshot::fuzz::guess(output);
+        let _guessed = ghost_shot::fuzz::guess(output);
     }
 });

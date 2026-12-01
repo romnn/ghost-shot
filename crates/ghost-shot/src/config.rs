@@ -12,7 +12,7 @@ use serde::de::{IgnoredAny, MapAccess, Visitor};
 use crate::cli::ThemeChoice;
 use crate::options::{self, Options, Typeface};
 
-/// freeze's `base` preset with ghostshot's padding, and the theme's background instead of a fixed
+/// freeze's `base` preset with ghost-shot's padding, and the theme's background instead of a fixed
 /// one.
 const BASE: &str = r#"{ "font": { "family": "JetBrains Mono" } }"#;
 
@@ -39,7 +39,7 @@ pub struct Config {
 /// Loads the preset `base` or `full`, the user's config for `user`, or else the config file at
 /// `selection`; a file named like a preset is given as `./name`.
 ///
-/// The user's config is `$XDG_CONFIG_HOME/ghostshot/user.json`, or under `~/.config` when that is
+/// The user's config is `$XDG_CONFIG_HOME/ghost-shot/user.json`, or under `~/.config` when that is
 /// unset or relative.
 ///
 /// # Errors
@@ -63,7 +63,7 @@ pub fn load(selection: &str) -> eyre::Result<Config> {
 /// the config and the key.
 pub fn parse(text: &str, name: &str) -> eyre::Result<Config> {
     let raw: Raw = serde_json::from_str(text)
-        .wrap_err_with(|| format!("config {name} is not ghostshot's or freeze's JSON"))?;
+        .wrap_err_with(|| format!("config {name} is not ghost-shot's or freeze's JSON"))?;
     raw.into_config().wrap_err_with(|| format!("config {name}"))
 }
 
@@ -74,14 +74,14 @@ fn user_config() -> eyre::Result<PathBuf> {
         .filter(|dir| dir.is_absolute())
         .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
         .ok_or_else(|| eyre::eyre!("there is no home directory to find the user's config in"))?;
-    Ok(base.join("ghostshot").join("user.json"))
+    Ok(base.join("ghost-shot").join("user.json"))
 }
 
 fn read(path: &PathBuf) -> eyre::Result<String> {
     std::fs::read_to_string(path).wrap_err_with(|| format!("failed to read {}", path.display()))
 }
 
-/// A config as freeze writes it, with ghostshot's `shadow.color` and `variants`.
+/// A config as freeze writes it, with ghost-shot's `shadow.color` and `variants`.
 ///
 /// Keys of freeze's that do not apply to a terminal screenshot are accepted and ignored; any other
 /// key is an error, so a misspelled one never draws a plausible but wrong image.
@@ -570,7 +570,7 @@ mod tests {
             let message = format!("{err:#}");
             let located = format!("at line {} column {}", json.line(), json.column());
             prop_assert!(
-                message.starts_with("config test is not ghostshot's or freeze's JSON: ")
+                message.starts_with("config test is not ghost-shot's or freeze's JSON: ")
                     && message.contains(&located),
                 "{} does not say {}",
                 message,

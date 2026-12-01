@@ -21,7 +21,7 @@ use libghostty_vt::{color, sys};
 use crate::cli::Size;
 use crate::grid::{Cell, Grid, Image, Layer, Placement, Rgb, Source, Underline};
 
-/// The most memory kitty images may take, Ghostty's default; an image larger than ghostshot draws
+/// The most memory kitty images may take, Ghostty's default; an image larger than ghost-shot draws
 /// fits, so the screenshot refuses it instead of losing it.
 const IMAGE_STORAGE_LIMIT: u64 = 320 * 1024 * 1024;
 
@@ -175,7 +175,7 @@ impl Terminal {
     /// application cursor keys or the kitty keyboard protocol.
     pub fn encode_key(&self, key: &KeyPress) -> eyre::Result<Vec<u8>> {
         let KeyCode { key: code, text } = key_code(&key.name)
-            .ok_or_else(|| eyre::eyre!("ghostshot knows no key named {}", key.name))?;
+            .ok_or_else(|| eyre::eyre!("ghost-shot knows no key named {}", key.name))?;
         let mut mods = Mods::empty();
         mods.set(Mods::CTRL, key.ctrl);
         mods.set(Mods::ALT, key.alt);
@@ -283,7 +283,7 @@ impl Terminal {
                     let (width, height) = (stored.width()?, stored.height()?);
                     // Checked before the pixels are expanded to RGBA.
                     if u64::from(width) * u64::from(height) > pixels_left {
-                        eyre::bail!("the kitty images are more pixels than ghostshot draws");
+                        eyre::bail!("the kitty images are more pixels than ghost-shot draws");
                     }
                     Rc::new(Image {
                         width,
@@ -294,7 +294,7 @@ impl Terminal {
                 pixels_left = pixels_left
                     .checked_sub(u64::from(image.width) * u64::from(image.height))
                     .ok_or_else(|| {
-                        eyre::eyre!("the kitty images are more pixels than ghostshot draws")
+                        eyre::eyre!("the kitty images are more pixels than ghost-shot draws")
                     })?;
                 images.insert(key, Rc::clone(&image));
                 image
@@ -430,7 +430,7 @@ pub struct KeyPress {
     pub shift: bool,
 }
 
-/// Whether ghostshot knows a key named `name`.
+/// Whether ghost-shot knows a key named `name`.
 pub fn is_key(name: &str) -> bool {
     key_code(name).is_some()
 }

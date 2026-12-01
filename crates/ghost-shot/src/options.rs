@@ -55,7 +55,7 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// ghostshot's defaults, at `scale` pixels per point.
+    /// ghost-shot's defaults, at `scale` pixels per point.
     pub fn new(scale: f32) -> Self {
         let none = Sides {
             top: 0.0,

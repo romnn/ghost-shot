@@ -1,20 +1,20 @@
-# Fuzzing ghostshot
+# Fuzzing ghost-shot
 
 Coverage-guided fuzzing with [`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) and
-libFuzzer, for the places where ghostshot reads untrusted bytes. This directory is its own Cargo
+libFuzzer, for the places where ghost-shot reads untrusted bytes. This directory is its own Cargo
 workspace (see the empty `[workspace]` table in `Cargo.toml`), with its own nightly toolchain and
 lockfile, so neither reaches the repository's build.
 
-The targets call `ghostshot::fuzz`, a module the library compiles only for cargo-fuzz's
-`--cfg fuzzing` and for its own tests, so the command line stays ghostshot's only interface. Its
-checks double as oracles of the property tests in `crates/ghostshot/src`, which run with
+The targets call `ghost_shot::fuzz`, a module the library compiles only for cargo-fuzz's
+`--cfg fuzzing` and for its own tests, so the command line stays ghost-shot's only interface. Its
+checks double as oracles of the property tests in `crates/ghost-shot/src`, which run with
 `task test`.
 
 ## Targets
 
 - **`replay`**, recorded terminal output: replayed on a 20x6 screen, the screen has that many rows
   and columns, every wide character is followed by its spacer, every image holds all its pixels
-  and all of them fit in ghostshot's pixel budget, and the screen draws as PNG and SVG with the
+  and all of them fit in ghost-shot's pixel budget, and the screen draws as PNG and SVG with the
   built-in fonts.
 - **`kitty`**, kitty graphics: the same screen checks on a 40x12 screen, without drawing. Input
   that starts with ESC is terminal output, kitty commands and all; any other input is one payload
@@ -22,7 +22,7 @@ checks double as oracles of the property tests in `crates/ghostshot/src`, which 
   so the fuzzer mutates pixels, PNG and zlib data directly. Placements may lie partly off the
   screen, as negative origins are legal. A unit test checks that every committed seed but the
   query draws an image, one partly off the screen included.
-- **`guess`**, recorded terminal output up to 128 bytes: whenever ghostshot guesses a size, it has
+- **`guess`**, recorded terminal output up to 128 bytes: whenever ghost-shot guesses a size, it has
   a row for each line, and every prefix of the output that ends between characters or control
   sequences, written at once as the command line writes it, leaves the cursor in the same place
   as on a screen of the same height and room for any column the output reaches (a cursor waiting
@@ -38,7 +38,7 @@ checks double as oracles of the property tests in `crates/ghostshot/src`, which 
 libghostty-vt as for any build. This directory's `rust-toolchain.toml` selects nightly, which
 cargo-fuzz needs, and rustup installs it on first use.
 
-The targets run without AddressSanitizer. ghostshot has no unsafe code, and libghostty-vt is
+The targets run without AddressSanitizer. ghost-shot has no unsafe code, and libghostty-vt is
 built by Zig without sanitizer or coverage instrumentation, so the sanitizer has little to check,
 while it slows the renderer about tenfold and its memory grows with every terminal until libFuzzer
 stops for running out of it. A crash in libghostty-vt still surfaces as one, but its branches give
@@ -70,7 +70,7 @@ entry alone is not a regression test.
 
 ## Seeds and corpus
 
-`seeds/<target>/` holds the committed seeds: the golden outputs of `crates/ghostshot/tests/golden`,
+`seeds/<target>/` holds the committed seeds: the golden outputs of `crates/ghost-shot/tests/golden`,
 small kitty streams of every payload format, grayscale PNG images included, with placements,
 an image partly off the screen, placeholders, chunks and a query, whole payloads for the
 envelopes, the size guess's test cases, the presets and test configs, a built-in theme, and

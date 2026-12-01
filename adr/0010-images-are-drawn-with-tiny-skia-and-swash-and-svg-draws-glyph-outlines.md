@@ -15,7 +15,7 @@ regular face.
 ## Decision
 
 tiny-skia draws the image: pure Rust, the rasterizer resvg uses, and no system libraries.
-swash reads only the font files ghostshot passes it, shapes clusters, rasterizes outlines without
+swash reads only the font files ghost-shot passes it, shapes clusters, rasterizes outlines without
 hinting, renders COLR and bitmap color glyphs, and gives outlines for SVG.
 Glyph coverage is blended in 8-bit premultiplied integer arithmetic, not floats.
 
@@ -42,6 +42,6 @@ the PNG's.
 
 ## References
 
-- `crates/ghostshot/src/render/`, `crates/ghostshot/src/font.rs`
+- `crates/ghost-shot/src/render/`, `crates/ghost-shot/src/font.rs`
 - [ARCHITECTURE.md](../ARCHITECTURE.md), "Determinism"
 - [ADR 6](0006-built-in-coding-fonts-are-chosen-with-font-and-geist-mono-is-the-default.md)

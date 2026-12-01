@@ -32,7 +32,7 @@ pub fn draw(pixmap: &mut Pixmap, window: &tiny_skia::Path, shadow: &Shadow) -> e
     let reach_px = u32::try_from(reach)?;
     let (padded_width, padded_height) = (width + 2 * reach, height + 2 * reach);
     if u64::try_from(padded_width * padded_height)? > MAX_PIXELS {
-        eyre::bail!("the shadow's blur reaches over more pixels than ghostshot draws");
+        eyre::bail!("the shadow's blur reaches over more pixels than ghost-shot draws");
     }
     let mask = Mask::new(u32::try_from(padded_width)?, u32::try_from(padded_height)?);
     let mut mask = mask.ok_or_eyre("the shadow has no pixels")?;

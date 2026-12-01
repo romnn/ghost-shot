@@ -9,7 +9,7 @@
   Ghostty does, optionally driven by a `--scenario` of waits, typed text, keys and shots, with
   `--env`, `--cwd` and `--timeout`.
 - Config files in freeze's JSON with `-c`, the presets `base` and `full`, `user` for
-  `~/.config/ghostshot/user.json`, and `variants` that override options per theme variant.
+  `~/.config/ghost-shot/user.json`, and `variants` that override options per theme variant.
   `--window=false` turns off a config's window.
 - Terminal themes with `--theme`: Ghostty's collection, built in under its names, or a Ghostty
   theme file; repeated as `dark=… --theme light=…`, one run writes `shot.png` and `shot-light.png`.

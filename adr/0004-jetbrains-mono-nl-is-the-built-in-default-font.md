@@ -6,7 +6,7 @@
 
 ## Context
 
-The same input must give the same image on every machine, so ghostshot never discovers system
+The same input must give the same image on every machine, so ghost-shot never discovers system
 fonts.
 It still needs a font that works without any setup, with regular, bold, italic and bold-italic
 faces, since freeze's single embedded font file loses bold and italic.
@@ -14,7 +14,7 @@ freeze embeds JetBrains Mono, so its users already know its look.
 
 ## Decision
 
-ghostshot embeds the four faces of JetBrains Mono NL, the variant without ligatures, and a
+ghost-shot embeds the four faces of JetBrains Mono NL, the variant without ligatures, and a
 symbols fallback for glyphs the family lacks.
 They are the default; `--font.file` replaces them with pinned files the caller passes.
 `--font.family` names a built-in family only.
@@ -27,5 +27,5 @@ Ligatures are not supported.
 
 ## References
 
-- [The original design document](https://github.com/romnn/ghostshot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §2 (R8) and §8
-- [ADR 1](0001-ghostshot-is-licensed-mit-or-apache-2-0.md)
+- [The original design document](https://github.com/romnn/ghost-shot/blob/7502ac533a3665b3dd8e720fb2de61be58a9352e/DESIGN.md) §2 (R8) and §8
+- [ADR 1](0001-ghost-shot-is-licensed-mit-or-apache-2-0.md)

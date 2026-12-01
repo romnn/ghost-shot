@@ -3,5 +3,5 @@
 #![no_main]
 
 libfuzzer_sys::fuzz_target!(|output: &[u8]| {
-    ghostshot::fuzz::replay(output);
+    ghost_shot::fuzz::replay(output);
 });

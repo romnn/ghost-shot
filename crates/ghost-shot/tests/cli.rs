@@ -1,8 +1,8 @@
-//! Runs the ghostshot binary on recorded output and checks the images it writes.
+//! Runs the ghost-shot binary on recorded output and checks the images it writes.
 //!
 //! Golden images are compared byte for byte on `x86_64` Linux, where they were made; tiny-skia's
 //! float paths may round a level differently elsewhere.
-//! Run with `GHOSTSHOT_BLESS=1` to write new golden images after reviewing the change.
+//! Run with `GHOST_SHOT_BLESS=1` to write new golden images after reviewing the change.
 
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
@@ -16,20 +16,20 @@ fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
 }
 
-/// Runs ghostshot with `args` and `stdin`, writing to a fresh file named after `name`, and returns
+/// Runs ghost-shot with `args` and `stdin`, writing to a fresh file named after `name`, and returns
 /// the process's output and the image's bytes, if it wrote one.
-fn ghostshot(name: &str, args: &[&str], stdin: &[u8]) -> eyre::Result<(Output, Option<Vec<u8>>)> {
+fn ghost_shot(name: &str, args: &[&str], stdin: &[u8]) -> eyre::Result<(Output, Option<Vec<u8>>)> {
     run(&format!("{name}.png"), args, stdin)
 }
 
-/// Runs ghostshot with `args` and `stdin`, writing to a fresh file named `file`, and returns the
+/// Runs ghost-shot with `args` and `stdin`, writing to a fresh file named `file`, and returns the
 /// process's output and the file's bytes, if it wrote one.
 fn run(file: &str, args: &[&str], stdin: &[u8]) -> eyre::Result<(Output, Option<Vec<u8>>)> {
     let png = Path::new(env!("CARGO_TARGET_TMPDIR")).join(file);
     if png.exists() {
         std::fs::remove_file(&png)?;
     }
-    let mut child = Command::new(env!("CARGO_BIN_EXE_ghostshot"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_ghost-shot"))
         .current_dir(golden_dir())
         .args(args)
         .arg("--output")
@@ -52,15 +52,15 @@ fn run(file: &str, args: &[&str], stdin: &[u8]) -> eyre::Result<(Output, Option<
 
 /// Renders `args` and compares the image with `tests/golden/<name>.png`.
 fn golden(name: &str, args: &[&str]) -> eyre::Result<()> {
-    let (output, image) = ghostshot(name, args, b"")?;
+    let (output, image) = ghost_shot(name, args, b"")?;
     let image = image.ok_or_else(|| {
         eyre::eyre!(
-            "ghostshot failed: {}",
+            "ghost-shot failed: {}",
             String::from_utf8_lossy(&output.stderr)
         )
     })?;
     // The same binary gives the same bytes on every target.
-    let (_, again) = ghostshot(&format!("{name}-again"), args, b"")?;
+    let (_, again) = ghost_shot(&format!("{name}-again"), args, b"")?;
     assert!(
         again.as_ref() == Some(&image),
         "{name}: a second run wrote different bytes"
@@ -69,14 +69,14 @@ fn golden(name: &str, args: &[&str]) -> eyre::Result<()> {
     svg_matches_png(name, args, &image)?;
 
     let path = golden_dir().join(format!("{name}.png"));
-    if std::env::var_os("GHOSTSHOT_BLESS").is_some() {
+    if std::env::var_os("GHOST_SHOT_BLESS").is_some() {
         std::fs::write(&path, &image)?;
     } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
         let expected =
             std::fs::read(&path).wrap_err_with(|| format!("no golden image {}", path.display()))?;
         assert!(
             image == expected,
-            "{name}: the image differs from {}; review it and bless with GHOSTSHOT_BLESS=1",
+            "{name}: the image differs from {}; review it and bless with GHOST_SHOT_BLESS=1",
             path.display()
         );
     }
@@ -95,7 +95,7 @@ fn writes_an_image_per_theme_variant() -> eyre::Result<()> {
         "--theme",
         "light=Catppuccin Latte",
     ];
-    let (output, dark) = ghostshot("variants", &args, text)?;
+    let (output, dark) = ghost_shot("variants", &args, text)?;
     let dark = dark.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
     let light_path = Path::new(env!("CARGO_TARGET_TMPDIR")).join("variants-light.png");
     let light = std::fs::read(&light_path)?;
@@ -119,7 +119,7 @@ fn writes_an_image_per_theme_variant() -> eyre::Result<()> {
     // --background wins over every theme's.
     let mut with_background = args.to_vec();
     with_background.extend(["--background", "#123456"]);
-    let (_, image) = ghostshot("variants-background", &with_background, text)?;
+    let (_, image) = ghost_shot("variants-background", &with_background, text)?;
     let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
     expect_that!(
         pixel(&pixels, width, 5, 5),
@@ -161,7 +161,7 @@ fn refuses_variants_without_distinct_names() -> eyre::Result<()> {
         ),
     ];
     for (name, args, message) in cases {
-        let (output, image) = ghostshot(name, args, b"text\n")?;
+        let (output, image) = ghost_shot(name, args, b"text\n")?;
         expect_that!(image, none(), "{name}");
         expect_that!(
             String::from_utf8(output.stderr)?,
@@ -178,7 +178,7 @@ fn refuses_variants_without_distinct_names() -> eyre::Result<()> {
         "--theme",
         "light=Catppuccin Latte",
     ];
-    let (_, image) = ghostshot("first-unnamed", &args, b"text\n")?;
+    let (_, image) = ghost_shot("first-unnamed", &args, b"text\n")?;
     expect_that!(image, some(anything()));
     std::fs::remove_file(Path::new(env!("CARGO_TARGET_TMPDIR")).join("first-unnamed-light.png"))?;
     Ok(())
@@ -190,7 +190,7 @@ fn reads_a_theme_file() -> eyre::Result<()> {
     let theme = Path::new(env!("CARGO_TARGET_TMPDIR")).join("gray.theme");
     std::fs::write(&theme, "palette = 240=#d0d7de\n")?;
     let args = ["-", "--theme", theme.to_str().ok_or_eyre("path")?];
-    let (output, image) = ghostshot("theme-file", &args, b"\x1b[48;5;240m  \x1b[0m\n")?;
+    let (output, image) = ghost_shot("theme-file", &args, b"\x1b[48;5;240m  \x1b[0m\n")?;
     let image = image.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
     let (pixels, width) = decode(&image)?;
     expect_that!(
@@ -207,9 +207,9 @@ fn config(name: &str, json: &str) -> eyre::Result<String> {
     path.to_str().map(str::to_owned).ok_or_eyre("path")
 }
 
-/// Renders with `args` and returns the image, failing with ghostshot's error when it wrote none.
+/// Renders with `args` and returns the image, failing with ghost-shot's error when it wrote none.
 fn render(name: &str, args: &[&str]) -> eyre::Result<Vec<u8>> {
-    let (output, image) = ghostshot(name, args, b"\x1b[31mred\x1b[0m text\n")?;
+    let (output, image) = ghost_shot(name, args, b"\x1b[31mred\x1b[0m text\n")?;
     image.ok_or_else(|| eyre::eyre!("{name}: {}", String::from_utf8_lossy(&output.stderr)))
 }
 
@@ -351,7 +351,7 @@ fn replaces_a_configs_font_with_the_flags() -> eyre::Result<()> {
     Ok(())
 }
 
-/// freeze's own presets load as they are, and keys ghostshot does not know are refused.
+/// freeze's own presets load as they are, and keys ghost-shot does not know are refused.
 #[googletest::test]
 fn reads_freeze_configs() -> eyre::Result<()> {
     // freeze 0.2.2's configurations/base.json.
@@ -414,7 +414,7 @@ fn reads_freeze_configs() -> eyre::Result<()> {
         ),
     ] {
         let path = config(name, json)?;
-        let (output, image) = ghostshot(name, &["-", "-c", &path], b"text\n")?;
+        let (output, image) = ghost_shot(name, &["-", "-c", &path], b"text\n")?;
         expect_that!(image, none(), "{name}");
         expect_that!(
             String::from_utf8(output.stderr)?,
@@ -431,7 +431,7 @@ fn reads_freeze_configs() -> eyre::Result<()> {
 fn captures_a_commands_output() -> eyre::Result<()> {
     let text = r"\033[1;32mhello\033[0m world\n";
     let captured = render("execute", &["-x", &format!("printf '{text}'")])?;
-    let (_, file) = ghostshot("execute-file", &["-"], b"\x1b[1;32mhello\x1b[0m world\r\n")?;
+    let (_, file) = ghost_shot("execute-file", &["-"], b"\x1b[1;32mhello\x1b[0m world\r\n")?;
     expect_that!(file, some(eq(&captured)));
     Ok(())
 }
@@ -469,7 +469,7 @@ fn runs_a_scenario() -> eyre::Result<()> {
             shot two
         "#},
     )?;
-    let output = Command::new(env!("CARGO_BIN_EXE_ghostshot"))
+    let output = Command::new(env!("CARGO_BIN_EXE_ghost-shot"))
         .args(["-x", &format!("bash {}", app.display()), "--size", "30x4"])
         .args(["--scenario".as_ref(), scenario.as_os_str()])
         .args([
@@ -517,7 +517,7 @@ fn runs_a_scenario() -> eyre::Result<()> {
     ] {
         let image = std::fs::read(dir.join(format!("{name}.png")))?;
         let args = ["-", "--size", "30x4", "--theme", theme];
-        let (_, expected) = ghostshot(&format!("scenario-{name}"), &args, screen.as_bytes())?;
+        let (_, expected) = ghost_shot(&format!("scenario-{name}"), &args, screen.as_bytes())?;
         expect_that!(expected, some(eq(&image)), "{name}");
     }
     Ok(())
@@ -526,9 +526,9 @@ fn runs_a_scenario() -> eyre::Result<()> {
 /// A program that never settles or never ends stops at the timeout; this one waits for input.
 #[googletest::test]
 fn stops_at_the_timeout() -> eyre::Result<()> {
-    let command = format!("{:?} -", env!("CARGO_BIN_EXE_ghostshot"));
+    let command = format!("{:?} -", env!("CARGO_BIN_EXE_ghost-shot"));
     let args = ["-x", &command, "--size", "20x2", "--timeout", "1s"];
-    let (output, image) = ghostshot("timeout", &args, b"")?;
+    let (output, image) = ghost_shot("timeout", &args, b"")?;
     expect_that!(image, none());
     expect_that!(
         String::from_utf8(output.stderr)?,
@@ -540,11 +540,11 @@ fn stops_at_the_timeout() -> eyre::Result<()> {
 /// A command's screen is captured in Windows' pseudo-console as elsewhere.
 #[googletest::test]
 fn captures_a_commands_screen() -> eyre::Result<()> {
-    let command = format!("{:?} --version", env!("CARGO_BIN_EXE_ghostshot"));
-    let (output, image) = ghostshot("version", &["-x", &command, "--size", "30x3"], b"")?;
+    let command = format!("{:?} --version", env!("CARGO_BIN_EXE_ghost-shot"));
+    let (output, image) = ghost_shot("version", &["-x", &command, "--size", "30x3"], b"")?;
     let image = image.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
-    let version = format!("ghostshot {}", env!("CARGO_PKG_VERSION"));
-    let (_, expected) = ghostshot("version-file", &["-", "--size", "30x3"], version.as_bytes())?;
+    let version = format!("ghost-shot {}", env!("CARGO_PKG_VERSION"));
+    let (_, expected) = ghost_shot("version-file", &["-", "--size", "30x3"], version.as_bytes())?;
     expect_that!(expected, some(eq(&image)));
     Ok(())
 }
@@ -581,7 +581,7 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
     ];
     for (name, args, message) in cases {
         let started = std::time::Instant::now();
-        let (output, image) = ghostshot(name, args, b"")?;
+        let (output, image) = ghost_shot(name, args, b"")?;
         expect_that!(image, none(), "{name}");
         expect_that!(
             String::from_utf8(output.stderr)?,
@@ -620,7 +620,7 @@ fn lets_the_program_act_on_input_after_the_last_shot() -> eyre::Result<()> {
     );
     let scenario = scenario.to_str().ok_or_eyre("path")?;
     let args = ["-x", &command, "--size", "20x2", "--scenario", scenario];
-    let (output, _) = ghostshot("quit", &args, b"")?;
+    let (output, _) = ghost_shot("quit", &args, b"")?;
     expect_that!(
         output.status.success(),
         eq(true),
@@ -646,7 +646,7 @@ fn settles_on_frames_a_viewer_sees() -> eyre::Result<()> {
     )?;
     let command = format!("bash {}", script.display());
     let image = render("held", &["-x", &command, "--size", "10x1"])?;
-    let (_, expected) = ghostshot("held-file", &["-", "--size", "10x1"], b"final")?;
+    let (_, expected) = ghost_shot("held-file", &["-", "--size", "10x1"], b"final")?;
     expect_that!(expected, some(eq(&image)));
     Ok(())
 }
@@ -679,7 +679,7 @@ fn keeps_steps_to_the_timeout() -> eyre::Result<()> {
         "--scenario",
         keys,
     ];
-    let (output, _) = ghostshot("keys", &args, b"")?;
+    let (output, _) = ghost_shot("keys", &args, b"")?;
     expect_that!(output.status.success(), eq(false));
     expect_that!(started.elapsed().as_millis(), lt(1500));
 
@@ -698,7 +698,7 @@ fn keeps_steps_to_the_timeout() -> eyre::Result<()> {
         "--timeout",
         "1s",
     ];
-    let (output, _) = ghostshot(
+    let (output, _) = ghost_shot(
         "sleeps",
         &[&args[..], &["--scenario", sleeps]].concat(),
         b"",
@@ -736,7 +736,7 @@ fn refuses_shots_that_collide() -> eyre::Result<()> {
         "--theme",
         "light=Catppuccin Latte",
     ];
-    let (output, image) = ghostshot("collide", &args, b"")?;
+    let (output, image) = ghost_shot("collide", &args, b"")?;
     expect_that!(image, none());
     expect_that!(
         String::from_utf8(output.stderr)?,
@@ -848,7 +848,7 @@ fn decode(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
 #[test]
 fn crops_the_screen_to_nothing() -> eyre::Result<()> {
     let args = ["styles.ansi", "--width", "30", "--padding", "20"];
-    let (output, png) = ghostshot("cropped", &args, b"")?;
+    let (output, png) = ghost_shot("cropped", &args, b"")?;
     let png = png.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
     svg_matches_png("cropped", &args, &png)
 }
@@ -940,10 +940,10 @@ fn guesses_the_size_lines_need() -> eyre::Result<()> {
     ] {
         // No built-in font has CJK glyphs; the comparison only needs their cells.
         let guess = ["-", "--allow-missing-glyphs"];
-        let (output_guessed, guessed) = ghostshot(name, &guess, output.as_bytes())?;
+        let (output_guessed, guessed) = ghost_shot(name, &guess, output.as_bytes())?;
         let sized = format!("{name}-sized");
         let given = ["-", "--allow-missing-glyphs", "--size", size];
-        let (_, given) = ghostshot(&sized, &given, output.as_bytes())?;
+        let (_, given) = ghost_shot(&sized, &given, output.as_bytes())?;
         expect_that!(
             guessed,
             some(anything()),
@@ -959,8 +959,8 @@ fn guesses_the_size_lines_need() -> eyre::Result<()> {
 
     // Characters of three bytes each fill one column.
     let line = "─".repeat(334);
-    let (_, guessed) = ghostshot("long-line", &["-"], line.as_bytes())?;
-    let (_, given) = ghostshot(
+    let (_, guessed) = ghost_shot("long-line", &["-"], line.as_bytes())?;
+    let (_, given) = ghost_shot(
         "long-line-sized",
         &["-", "--size", "334x1"],
         line.as_bytes(),
@@ -989,7 +989,7 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
         ("colored-erase", b"A\x1b[41m\x1b[K\n"),
         ("image", &image),
     ] {
-        let (output, image) = ghostshot(name, &["-"], stdin)?;
+        let (output, image) = ghost_shot(name, &["-"], stdin)?;
         expect_that!(image, none(), "{name}");
         expect_that!(
             String::from_utf8(output.stderr)?,
@@ -999,11 +999,11 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
     }
 
     // With a size, empty output is a blank screen.
-    let (_, image) = ghostshot("empty-sized", &["-", "--size", "2x1"], b"")?;
+    let (_, image) = ghost_shot("empty-sized", &["-", "--size", "2x1"], b"")?;
     expect_that!(image, some(anything()));
 
     // With a size, the cursor stops at the screen's edge as in any terminal.
-    let (_, image) = ghostshot("motion-sized", &["-", "--size", "20x1"], b"A\x1b[100CB\n")?;
+    let (_, image) = ghost_shot("motion-sized", &["-", "--size", "20x1"], b"A\x1b[100CB\n")?;
     expect_that!(image, some(anything()));
     Ok(())
 }
@@ -1012,7 +1012,7 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
 /// the built-in fonts have `ἆ` but not its decomposition.
 #[googletest::test]
 fn shapes_canonically_equivalent_clusters() -> eyre::Result<()> {
-    let (output, image) = ghostshot("decomposed", &["-"], "\u{3b1}\u{313}\u{342}\n".as_bytes())?;
+    let (output, image) = ghost_shot("decomposed", &["-"], "\u{3b1}\u{313}\u{342}\n".as_bytes())?;
     expect_that!(
         image,
         some(anything()),
@@ -1034,7 +1034,7 @@ fn draws_with_each_built_in_family() -> eyre::Result<()> {
         "ibm-plex-mono",
         "source-code-pro",
     ] {
-        let (output, image) = ghostshot(family, &["-", "--font", family], text)?;
+        let (output, image) = ghost_shot(family, &["-", "--font", family], text)?;
         let image = image
             .ok_or_else(|| eyre::eyre!("{family}: {}", String::from_utf8_lossy(&output.stderr)))?;
         expect_that!(
@@ -1045,7 +1045,7 @@ fn draws_with_each_built_in_family() -> eyre::Result<()> {
         images.push(image);
     }
 
-    let (_, freeze) = ghostshot(
+    let (_, freeze) = ghost_shot(
         "freeze-name",
         &["-", "--font.family", "JetBrains Mono"],
         text,
@@ -1054,9 +1054,9 @@ fn draws_with_each_built_in_family() -> eyre::Result<()> {
 
     // freeze's file wins over its family name, which only labels it.
     let plex = concat!(env!("CARGO_MANIFEST_DIR"), "/fonts/IBMPlexMono-Regular.ttf");
-    let (_, file) = ghostshot("file", &["-", "--font", plex], text)?;
+    let (_, file) = ghost_shot("file", &["-", "--font", plex], text)?;
     let args = ["-", "--font.family", "JetBrains Mono", "--font.file", plex];
-    let (_, labeled) = ghostshot("labeled-file", &args, text)?;
+    let (_, labeled) = ghost_shot("labeled-file", &args, text)?;
     expect_that!(labeled, some(eq(file.as_ref().ok_or_eyre("no image")?)));
     Ok(())
 }
@@ -1065,7 +1065,7 @@ fn draws_with_each_built_in_family() -> eyre::Result<()> {
 /// fallbacks.
 #[googletest::test]
 fn draws_terminal_symbols_the_default_family_lacks() -> eyre::Result<()> {
-    let (output, image) = ghostshot("symbols", &["-"], "\u{e0a0} main ⋮ ␛\n".as_bytes())?;
+    let (output, image) = ghost_shot("symbols", &["-"], "\u{e0a0} main ⋮ ␛\n".as_bytes())?;
     expect_that!(
         image,
         some(anything()),
@@ -1080,7 +1080,7 @@ fn draws_terminal_symbols_the_default_family_lacks() -> eyre::Result<()> {
 fn takes_a_single_italic_font_file() -> eyre::Result<()> {
     let italic = Path::new(env!("CARGO_MANIFEST_DIR")).join("fonts/JetBrainsMonoNL-Italic.ttf");
     let italic = italic.to_str().ok_or_eyre("a non-UTF-8 path")?;
-    let (output, image) = ghostshot("italic", &["-", "--font.file", italic], b"\x1b[1mbold\n")?;
+    let (output, image) = ghost_shot("italic", &["-", "--font.file", italic], b"\x1b[1mbold\n")?;
     expect_that!(
         image,
         some(anything()),
@@ -1110,7 +1110,7 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
             "50",
         ],
     ] {
-        let (output, image) = ghostshot("huge", args, b"A\n")?;
+        let (output, image) = ghost_shot("huge", args, b"A\n")?;
         expect_that!(image, none(), "{args:?}");
         expect_that!(output.status.code(), some(eq(2).or(eq(1))), "{args:?}");
     }
@@ -1125,7 +1125,7 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
         "--line-height",
         "0.01",
     ];
-    let (output, image) = ghostshot("huge-glyph", &args, b"A\n")?;
+    let (output, image) = ghost_shot("huge-glyph", &args, b"A\n")?;
     expect_that!(image, none());
     expect_that!(
         String::from_utf8(output.stderr)?,
@@ -1145,7 +1145,7 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
         "--height",
         "40",
     ];
-    let (output, image) = ghostshot("many-cells", &args, many.as_bytes())?;
+    let (output, image) = ghost_shot("many-cells", &args, many.as_bytes())?;
     expect_that!(image, none());
     expect_that!(
         String::from_utf8(output.stderr)?,
@@ -1157,7 +1157,7 @@ fn refuses_geometry_too_large_to_draw() -> eyre::Result<()> {
 /// A character no font has fails the run, unless blanks are allowed.
 #[googletest::test]
 fn fails_on_missing_glyphs() -> eyre::Result<()> {
-    let (output, image) = ghostshot("missing", &["-"], "漢字\n".as_bytes())?;
+    let (output, image) = ghost_shot("missing", &["-"], "漢字\n".as_bytes())?;
     expect_that!(image, none());
     expect_that!(
         String::from_utf8(output.stderr)?,
@@ -1165,7 +1165,7 @@ fn fails_on_missing_glyphs() -> eyre::Result<()> {
     );
 
     let args = ["-", "--allow-missing-glyphs"];
-    let (_, image) = ghostshot("missing-allowed", &args, "漢字\n".as_bytes())?;
+    let (_, image) = ghost_shot("missing-allowed", &args, "漢字\n".as_bytes())?;
     expect_that!(image, some(anything()));
     Ok(())
 }
@@ -1183,7 +1183,7 @@ fn keeps_the_outside_transparent() -> eyre::Result<()> {
         "--shadow.blur",
         "4",
     ];
-    let (_, image) = ghostshot("transparent", &args, b"hello\n")?;
+    let (_, image) = ghost_shot("transparent", &args, b"hello\n")?;
     let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
     // The image's corner lies beyond the blur's reach of the window's.
     expect_that!(pixel(&pixels, width, 0, 0), some(eq([0, 0, 0, 0])));
@@ -1202,7 +1202,7 @@ fn keeps_the_outside_transparent() -> eyre::Result<()> {
         "--padding",
         "0",
     ];
-    let (_, image) = ghostshot("narrow", &args, b"hello\n")?;
+    let (_, image) = ghost_shot("narrow", &args, b"hello\n")?;
     let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
     // The right margin is 12 points, 24 pixels, wide; the middle control would reach into it.
     let margin: Vec<[u8; 4]> = (0..pixels.len() / 4 / width)
@@ -1228,7 +1228,7 @@ fn cuts_the_corners_once() -> eyre::Result<()> {
         "--background",
         "#0000ff",
     ];
-    let (_, image) = ghostshot("corner", &args, b"\x1b[48;2;255;0;0m  ")?;
+    let (_, image) = ghost_shot("corner", &args, b"\x1b[48;2;255;0;0m  ")?;
     let (pixels, width) = decode(&image.ok_or_eyre("no image")?)?;
     // The pixel at the left edge, 11 pixels down, lies on the 16-pixel corner's curve.
     let [red, green, blue, alpha] = pixel(&pixels, width, 0, 11).ok_or_eyre("no pixel")?;
