@@ -39,8 +39,8 @@ use crate::scenario::Step;
 use crate::session::Session;
 use crate::terminal::{Colors, Setup, Terminal};
 
-/// Ghostty's default colors, which a theme replaces.
-const DEFAULT_COLORS: Colors = Colors {
+/// Ghostty's default colors, under the colors a theme sets.
+const GHOSTTY_COLORS: Colors = Colors {
     foreground: Rgb {
         r: 0xff,
         g: 0xff,
@@ -147,10 +147,7 @@ fn screenshots(cli: &Cli) -> eyre::Result<()> {
 /// The options, colors and fonts of the image `shot` names.
 fn variant(cli: &Cli, config: &Config, shot: &Shot<'_>) -> eyre::Result<Variant> {
     let settings = settings(cli.scale, config, shot.variant, &cli.options());
-    let mut colors = match shot.theme {
-        Some(theme) => theme::load(theme, &DEFAULT_COLORS)?,
-        None => DEFAULT_COLORS,
-    };
+    let mut colors = theme::load(shot.theme, shot.variant, &GHOSTTY_COLORS)?;
     if let Some(background) = settings.background {
         colors.background = background;
     }

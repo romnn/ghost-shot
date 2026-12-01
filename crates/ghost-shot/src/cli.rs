@@ -12,6 +12,7 @@ use crate::grid::Rgb;
 use crate::options::{self, Options, Typeface};
 use crate::render::{Rgba, Sides};
 use crate::scenario;
+use crate::theme;
 
 /// Renders terminal output to a PNG or SVG, drawn by Ghostty's terminal core in freeze's window.
 ///
@@ -59,10 +60,13 @@ pub struct Cli {
     #[arg(long, value_name = "COLSxROWS", value_parser = parse_size)]
     pub size: Option<Size>,
 
-    /// A terminal theme: a name from Ghostty's collection, such as "Catppuccin Latte", or a
-    /// Ghostty theme file. Repeat it as `<variant>=<theme>` for several images: the first is
-    /// written to `--output`, each other to the same name with `-<variant>` added, such as
+    /// A terminal theme: `default`, ghost-shot's own and the default, a name from Ghostty's
+    /// collection, such as "Catppuccin Latte", or a Ghostty theme file.
+    /// Repeat it as `<variant>=<theme>` for several images: the first is written to `--output`,
+    /// each other to the same name with `-<variant>` added, such as
     /// `--theme dark=X --theme light=Y -o shot.png` writing `shot.png` and `shot-light.png`.
+    /// `default` has a `dark` and a `light` variant, picked by the variant name, and is dark
+    /// without one.
     #[arg(long = "theme", value_name = "[VARIANT=]THEME", value_parser = parse_theme)]
     pub themes: Vec<ThemeChoice>,
 
@@ -215,7 +219,7 @@ impl Cli {
 }
 
 /// The images `themes` draw, the first written to `output` and each other to its name with
-/// `-<variant>` before the extension.
+/// `-<variant>` before the extension, or one image of [`theme::DEFAULT`] without themes.
 ///
 /// # Errors
 ///
@@ -225,13 +229,13 @@ pub fn shots<'a>(themes: &'a [ThemeChoice], output: &Path) -> eyre::Result<Vec<S
     let Some((first, others)) = themes.split_first() else {
         return Ok(vec![Shot {
             variant: None,
-            theme: None,
+            theme: theme::DEFAULT,
             output: output.to_owned(),
         }]);
     };
     let mut shots = vec![Shot {
         variant: first.variant.as_deref(),
-        theme: Some(&first.theme),
+        theme: &first.theme,
         output: output.to_owned(),
     }];
     if let Some(variant) = first.variant.as_deref().filter(|name| !is_name(name)) {
@@ -259,7 +263,7 @@ pub fn shots<'a>(themes: &'a [ThemeChoice], output: &Path) -> eyre::Result<Vec<S
         }
         shots.push(Shot {
             variant: Some(variant),
-            theme: Some(&choice.theme),
+            theme: &choice.theme,
             output: with_suffix(output, variant),
         });
     }
@@ -277,8 +281,8 @@ pub struct ThemeChoice {
 /// An image to render: its variant, the theme it draws with and where it goes.
 pub struct Shot<'a> {
     pub variant: Option<&'a str>,
-    /// The theme, or none for Ghostty's default colors.
-    pub theme: Option<&'a str>,
+    /// A built-in theme's name or a theme file's path, [`theme::DEFAULT`] when none is given.
+    pub theme: &'a str,
     pub output: PathBuf,
 }
 

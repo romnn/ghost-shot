@@ -117,12 +117,16 @@ To press keys before the screen is taken, or to take several images in one run, 
 ## 6. Make a dark and a light image
 
 Repeat `--theme` with a variant name before each theme. The first theme goes to `-o`, every other
-to the same name with its variant added:
+to the same name with its variant added. ghost-shot's own theme, `default`, which the images so far
+were drawn in, has a dark and a light variant, picked by that name:
 
 ```bash
-ghost-shot status.ansi -o status.png --theme dark=Nord --theme light="Catppuccin Latte"
+ghost-shot status.ansi -o status.png --theme dark=default --theme light=default
 # Writes status.png and status-light.png
 ```
+
+Any theme from Ghostty's collection or a theme file of your own works the same way, such as
+`--theme dark=Nord --theme light="Catppuccin Latte"`.
 
 A `<picture>` in a README shows the light image to readers with a light color scheme, and the first
 image to everyone else:

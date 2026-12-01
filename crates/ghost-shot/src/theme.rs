@@ -1,8 +1,10 @@
-//! Ghostty theme files and the collection Ghostty ships, built in under Ghostty's names.
+//! Ghostty theme files, the collection Ghostty ships, built in under Ghostty's names, and
+//! ghost-shot's own theme, `default`.
 
 use std::path::Path;
 
 use color_eyre::eyre::{self, WrapErr as _};
+use indoc::indoc;
 
 use crate::terminal::{self, Colors};
 
@@ -13,15 +15,42 @@ const BUILT_IN: &str = include_str!("../themes/ghostty-themes.txt");
 /// The line before each built-in theme.
 const HEADER: &str = "# theme: ";
 
-/// The colors a built-in theme named `source` sets, or else the theme file at that path, over
-/// `defaults`.
+/// The name of ghost-shot's own theme, the theme of an image that names none.
 ///
+/// No theme in Ghostty's collection has this name in any case.
+/// illumine has the same theme under this name, and the hugo-recto docs theme takes its colors from
+/// illumine's, so a change to its colors belongs in all three.
+pub const DEFAULT: &str = "default";
+
+/// The built-in theme that is [`DEFAULT`]'s dark variant.
+const DEFAULT_DARK: &str = "GitHub Dark High Contrast";
+
+/// The built-in theme [`DEFAULT`]'s light variant starts from.
+const DEFAULT_LIGHT: &str = "Ayu Light";
+
+/// The colors [`DEFAULT`]'s light variant changes in [`DEFAULT_LIGHT`]: a deeper red and yellow,
+/// which stand out on its light background.
+const DEFAULT_LIGHT_CHANGES: &str = indoc! {"
+    palette = 1=#d12f1b
+    palette = 3=#cb9000
+    palette = 9=#d12f1b
+    palette = 11=#e99816
+"};
+
+/// The colors the theme `source` sets over `defaults` for the image of `variant`.
+///
+/// `source` is [`DEFAULT`], whose variant `light` or `dark` picks its colors, dark when the image
+/// has no variant name; or else a built-in theme's exact name, or else a theme file's path.
 /// A file that shares a built-in theme's name is reached as `./name`.
 ///
 /// # Errors
 ///
-/// Returns an error when `source` names neither, or the theme does not parse.
-pub fn load(source: &str, defaults: &Colors) -> eyre::Result<Colors> {
+/// Returns an error when `source` names none of these, the theme does not parse, or [`DEFAULT`]
+/// is given another variant name.
+pub fn load(source: &str, variant: Option<&str>, defaults: &Colors) -> eyre::Result<Colors> {
+    if source == DEFAULT {
+        return default(variant, defaults);
+    }
     if let Some(lines) = built_in(source) {
         return parse(lines, defaults).wrap_err_with(|| format!("built-in theme {source}"));
     }
@@ -30,6 +59,22 @@ pub fn load(source: &str, defaults: &Colors) -> eyre::Result<Colors> {
         format!("{source} is neither a built-in theme nor a theme file that can be read")
     })?;
     parse(text.lines(), defaults).wrap_err_with(|| format!("theme file {}", path.display()))
+}
+
+/// The colors of [`DEFAULT`]'s variant named `variant`, in any case, over `defaults`.
+fn default(variant: Option<&str>, defaults: &Colors) -> eyre::Result<Colors> {
+    let (base, changes) = match variant {
+        None => (DEFAULT_DARK, ""),
+        Some(name) if name.eq_ignore_ascii_case("dark") => (DEFAULT_DARK, ""),
+        Some(name) if name.eq_ignore_ascii_case("light") => (DEFAULT_LIGHT, DEFAULT_LIGHT_CHANGES),
+        Some(name) => eyre::bail!(
+            "the theme `{DEFAULT}` has a dark and a light variant, so it needs the variant name \
+             dark or light, not {name}"
+        ),
+    };
+    let lines = built_in(base).ok_or_else(|| eyre::eyre!("the built-in themes lack {base}"))?;
+    parse(lines.chain(changes.lines()), defaults)
+        .wrap_err_with(|| format!("built-in theme {DEFAULT}"))
 }
 
 /// The lines of the built-in theme named exactly `name`.
@@ -116,7 +161,7 @@ mod tests {
             .collect();
         expect_that!(names.len(), eq(914));
         for name in names {
-            load(name, &DEFAULTS)?;
+            load(name, None, &DEFAULTS)?;
         }
         Ok(())
     }
@@ -124,7 +169,7 @@ mod tests {
     /// A built-in theme sets its sixteen colors and default colors, and only its own.
     #[googletest::test]
     fn loads_a_built_in_theme_by_its_exact_name() -> eyre::Result<()> {
-        let colors = load("Catppuccin Latte", &DEFAULTS)?;
+        let colors = load("Catppuccin Latte", None, &DEFAULTS)?;
         expect_that!(colors.background, eq(hex(0xef_f1_f5)));
         expect_that!(colors.foreground, eq(hex(0x4c_4f_69)));
         expect_that!(colors.palette[0], some(eq(hex(0xbc_c0_cc))));
@@ -132,9 +177,9 @@ mod tests {
         expect_that!(colors.palette[16], none());
 
         // A theme whose file lacks its final line feed stays apart from the next one.
-        let hazyland = load("hazyland", &DEFAULTS)?;
+        let hazyland = load("hazyland", None, &DEFAULTS)?;
         expect_that!(hazyland.background, eq(hex(0x17_12_19)));
-        let next = load("iTerm2 Dark Background", &DEFAULTS)?;
+        let next = load("iTerm2 Dark Background", None, &DEFAULTS)?;
         expect_that!(next.background, eq(hex(0x00_00_00)));
 
         // The last theme in the collection ends without a header after it.
@@ -142,10 +187,62 @@ mod tests {
             .rsplit(HEADER)
             .next()
             .and_then(|rest| rest.lines().next());
-        expect_that!(load(last.unwrap_or_default(), &DEFAULTS), ok(anything()));
+        expect_that!(
+            load(last.unwrap_or_default(), None, &DEFAULTS),
+            ok(anything())
+        );
 
         // Names are exact: a different case is a file path, which does not exist.
-        expect_that!(load("catppuccin latte", &DEFAULTS), err(anything()));
+        expect_that!(load("catppuccin latte", None, &DEFAULTS), err(anything()));
+        Ok(())
+    }
+
+    /// `default` is ghost-shot's own name: no theme in Ghostty's collection has it in any case.
+    #[googletest::test]
+    fn no_built_in_theme_is_named_default() {
+        let clashes: Vec<&str> = BUILT_IN
+            .lines()
+            .filter_map(|line| line.strip_prefix(HEADER))
+            .filter(|name| name.eq_ignore_ascii_case(DEFAULT))
+            .collect();
+        expect_that!(clashes, is_empty());
+    }
+
+    /// `default` is GitHub Dark High Contrast for an image without a variant name or named
+    /// `dark`, and Ayu Light with a deeper red and yellow for one named `light`, in any case.
+    #[googletest::test]
+    fn picks_the_default_variant_by_its_name() -> eyre::Result<()> {
+        let dark = load("GitHub Dark High Contrast", None, &DEFAULTS)?;
+        expect_that!(load(DEFAULT, None, &DEFAULTS)?, eq(dark));
+        expect_that!(load(DEFAULT, Some("dark"), &DEFAULTS)?, eq(dark));
+        expect_that!(load(DEFAULT, Some("Dark"), &DEFAULTS)?, eq(dark));
+
+        // Only red, yellow and their bright forms differ from Ayu Light.
+        let mut light = load("Ayu Light", None, &DEFAULTS)?;
+        light.palette[1] = Some(hex(0xd1_2f_1b));
+        light.palette[3] = Some(hex(0xcb_90_00));
+        light.palette[9] = Some(hex(0xd1_2f_1b));
+        // Spelled out, since Clippy reads a hex literal ending in `_16` as a mistyped suffix.
+        light.palette[11] = Some(Rgb {
+            r: 0xe9,
+            g: 0x98,
+            b: 0x16,
+        });
+        expect_that!(load(DEFAULT, Some("light"), &DEFAULTS)?, eq(light));
+        expect_that!(load(DEFAULT, Some("LIGHT"), &DEFAULTS)?, eq(light));
+        expect_that!(light.background, eq(hex(0xf8_f9_fa)));
+        expect_that!(light.foreground, eq(hex(0x5c_61_66)));
+
+        // Another variant name has no colors to pick.
+        let error = load(DEFAULT, Some("dim"), &DEFAULTS)
+            .err()
+            .map(|err| format!("{err:#}"));
+        expect_that!(
+            error,
+            some(contains_substring(
+                "needs the variant name dark or light, not dim"
+            ))
+        );
         Ok(())
     }
 

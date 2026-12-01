@@ -1,6 +1,6 @@
 ---
 title: Themes
-description: Finding a theme's exact name, how the images of several themes are named, themes from a config, themes for a running command, and writing a theme file of your own.
+description: The default theme and its variants, finding a theme's exact name, how the images of several themes are named, themes from a config, themes for a running command, and writing a theme file of your own.
 weight: 5
 ---
 
@@ -9,11 +9,33 @@ weight: 5
 A theme sets the terminal's colors: the default foreground and background, and the palette that
 colored output picks from. The README's [Themes](https://github.com/romnn/ghost-shot#themes)
 section shows how to pick one and how to write a dark and a light image in one run. This page
-covers the details around that: names, file naming, configs, running commands and theme files of
-your own.
+covers the details around that: the default theme, names, file naming, configs, running commands
+and theme files of your own.
 
 The examples render `status.ansi`, the report
 [Getting started]({{< ref "getting-started.md#2-render-lines-of-text" >}}) writes.
+
+## The default theme
+
+`default` is ghost-shot's own theme, and every image that names no theme is drawn in it. It has two
+variants, and the image's variant name picks one, in any case:
+
+- **`dark`:** GitHub Dark High Contrast from Ghostty's collection, unchanged. An image without a
+  variant name, such as the one image of a run without `--theme`, is dark too.
+- **`light`:** Ayu Light from Ghostty's collection with a deeper red and yellow, which stand out
+  more on its light background: `#d12f1b` for colors 1 and 9, `#cb9000` for color 3 and `#e99816`
+  for color 11.
+
+```bash
+ghost-shot status.ansi -o status.png
+# Writes status.png in default's dark variant
+ghost-shot status.ansi --theme dark=default --theme light=default -o status.png
+# Writes status.png and status-light.png
+```
+
+Any other variant name fails, since `default` has no colors for it. The name is ghost-shot's own:
+no theme in Ghostty's collection is called `default`, in any case. To use other colors, give any
+theme from the collection or a theme file per variant instead, as the next sections show.
 
 ## Finding a theme's name
 
@@ -29,8 +51,7 @@ theme's name is given as `./name`. A misspelled name therefore reports a missing
 ghost-shot: catppuccin latte is neither a built-in theme nor a theme file that can be read: No such file or directory (os error 2)
 ```
 
-Without a theme, the image has Ghostty's default colors: white text on `#282c34`, and Ghostty's
-palette. `--background` replaces any theme's background, which is also the window's color.
+`--background` replaces any theme's background, which is also the window's color.
 
 ## How the images are named
 

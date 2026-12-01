@@ -18,7 +18,7 @@ use crate::cli::{Cli, MAX_CELLS, Shot, Size};
 use crate::config::{self, Config};
 use crate::grid::{Cell, Grid, Image};
 use crate::terminal::{Cursor, Setup, Terminal};
-use crate::{DEFAULT_COLORS, MAX_PIXELS, Variant, render, scenario, size, theme};
+use crate::{GHOSTTY_COLORS, MAX_PIXELS, Variant, render, scenario, size, theme};
 
 /// The screen [`replay`] draws, small so that each input renders quickly.
 const REPLAY_SIZE: Size = Size { cols: 20, rows: 6 };
@@ -31,7 +31,7 @@ const KITTY_SIZE: Size = Size { cols: 40, rows: 12 };
 pub(crate) const SETUP: Setup = Setup {
     cell_width: 10,
     cell_height: 20,
-    colors: DEFAULT_COLORS,
+    colors: GHOSTTY_COLORS,
 };
 
 /// The commands [`kitty`] sends a whole input in as one payload, picked by the input's first
@@ -64,7 +64,7 @@ fn default_variant() -> Variant {
     let cli = Cli::try_parse_from(["ghost-shot", "-"]).expect("parse the default command line");
     let shot = Shot {
         variant: None,
-        theme: None,
+        theme: theme::DEFAULT,
         output: PathBuf::new(),
     };
     crate::variant(&cli, &Config::default(), &shot).expect("load the built-in fonts")
@@ -281,7 +281,7 @@ pub fn config(text: &str) {
 
 /// Parses a theme file's text.
 pub fn theme(text: &str) {
-    drop(theme::parse(text.lines(), &DEFAULT_COLORS));
+    drop(theme::parse(text.lines(), &GHOSTTY_COLORS));
 }
 
 /// Parses a scenario's text.
