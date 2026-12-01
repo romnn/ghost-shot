@@ -7,26 +7,13 @@ weight: 6
 # Fonts and missing characters
 
 `ghost-shot` draws text only with the fonts built into it and the font files you give it, never
-with the fonts installed on the machine. The same command therefore draws the same image
-everywhere, and a character none of those fonts has stops the run instead of drawing something
-else.
+with the fonts installed on the machine. The same binary, given the same input, options and font
+files, therefore draws the same image on every machine. A character none of those fonts has stops
+the run instead of drawing something else.
 
 The README's [Fonts](https://github.com/romnn/ghost-shot#fonts) section lists the four built-in
-families.
-
-## Picking a built-in family
-
-`--font` takes a family's name:
-
-{{< command `ghost-shot styles.ansi --font ibm-plex-mono -o styles.png` >}}
-
-The names are `geist-mono`, the default, `jetbrains-mono`, `ibm-plex-mono` and `source-code-pro`.
-Case does not matter and a space stands for a dash, so `--font "JetBrains Mono"` works too, as does
-freeze's `--font.family`.
-
-Each family has a regular, bold, italic and bold italic face, so bold and italic text is drawn in
-its own face. JetBrains Mono is the variant without ligatures: `ghost-shot` draws every cell on its
-own, so no font draws ligatures.
+families and how to pick one with `--font`. This page covers what happens to each character, and
+what to do when a font lacks one.
 
 ## Where a character's glyph comes from
 
@@ -58,8 +45,9 @@ A character that no font in the list has fails the run, and the error lists ever
 ghost-shot: no font has a glyph for ["こ", "ち", "に", "は", "ん"]; add a font that has with --font.fallback, or draw blanks with --allow-missing-glyphs
 ```
 
-The built-in fonts cover Latin, Greek and Cyrillic text and the usual terminal symbols, but not
-CJK scripts or emoji. There are two fixes.
+The built-in fonts cover Latin, Greek and Cyrillic text and the usual terminal symbols. They lack
+CJK scripts and most emoji, though a few symbol emoji, such as `☺`, have a plain glyph in them.
+There are two fixes.
 
 ### Add a font that has the characters
 
@@ -67,7 +55,8 @@ CJK scripts or emoji. There are two fixes.
 ones:
 
 ```bash
-ghost-shot screen.ansi -o screen.png \
+printf 'こんにちは 😀\n' > hello.ansi
+ghost-shot hello.ansi -o hello.png \
     --font.fallback /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc \
     --font.fallback /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf
 ```
@@ -80,17 +69,21 @@ same on every machine, keep the font file in the repository and pass its relativ
 
 ### Draw missing characters as blanks
 
-`--allow-missing-glyphs` draws each missing character as empty cells and finishes the run. Use it
-when the characters do not matter to the screenshot.
+`--allow-missing-glyphs` leaves out the glyph of each missing character and finishes the run. Its
+cells keep their background color and any underline, strikethrough or overline. Use it when the
+characters do not matter to the screenshot.
 
 ## Using your own family
 
 `--font` also takes font files, up to four faces of one family:
 
 ```bash
-ghost-shot styles.ansi --font Iosevka-Regular.ttf --font Iosevka-Bold.ttf \
-    --font Iosevka-Italic.ttf --font Iosevka-BoldItalic.ttf -o styles.png
+ghost-shot status.ansi --font Iosevka-Regular.ttf --font Iosevka-Bold.ttf \
+    --font Iosevka-Italic.ttf --font Iosevka-BoldItalic.ttf -o status.png
 ```
+
+`status.ansi` is the report [Getting started]({{< ref "getting-started.md#2-render-lines-of-text" >}})
+writes.
 
 Each file goes to the face its own weight and style say it is, in any order. A weight of 600 or more
 is bold, and any style other than upright is italic.
@@ -101,8 +94,21 @@ A face you leave out is drawn with the nearest one given:
 - **bold** or **italic** with regular;
 - **regular** with the first file given, when no file is regular.
 
-A file named like a built-in family is given as `./geist-mono`. freeze's `--font.file` takes files
-too, and wins over `--font.family`; `--font` cannot be combined with either.
+### How --font tells a family from a file
+
+A single `--font` value that names a built-in family picks that family. Case does not matter and a
+space stands for a dash, so `--font "JetBrains Mono"` works. Any other value is read as a file:
+
+```bash
+ghost-shot status.ansi --font nosuch
+# ghost-shot: failed to read nosuch: No such file or directory (os error 2)
+```
+
+A file named like a built-in family is given as `./geist-mono`. freeze's `--font.family` takes only
+family names, and lists them when it does not know one. freeze's `--font.file` takes files, and
+wins over `--font.family`; `--font` cannot be combined with either.
+
+Every cell is drawn on its own, so no font draws ligatures.
 
 ### The cell size
 

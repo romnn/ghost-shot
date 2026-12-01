@@ -76,7 +76,9 @@ its variant in the config, then the flags. Each one overrides the one before, on
 time, so a flag changes only what it names.
 
 This config draws a dark and a light image, both in a window with a shadow, and a lighter shadow
-for the light one:
+for the light one. Its `theme` object selects the two themes, so no `--theme` flag is needed. The
+examples render `status.ansi`, the report
+[Getting started]({{< ref "getting-started.md#2-render-lines-of-text" >}}) writes:
 
 ```json {title="docs.json"}
 {
@@ -94,12 +96,12 @@ The shadow is drawn inside the image, so it shows only with a margin around the 
 ### A config and its variants
 
 ```bash
-ghost-shot screen.ansi -c docs.json -o screen.png
-# Writes screen.png and screen-light.png
+ghost-shot status.ansi -c docs.json -o status.png
+# Writes status.png and status-light.png
 ```
 
-- **`screen.png`** is drawn in GitHub Dark High Contrast, with the shadow color `#00000066`.
-- **`screen-light.png`** is drawn in Catppuccin Latte, and its variant's `#0000001f` replaces the
+- **`status.png`** is drawn in GitHub Dark High Contrast, with the shadow color `#00000066`.
+- **`status-light.png`** is drawn in Catppuccin Latte, and its variant's `#0000001f` replaces the
   shadow color. Every other option comes from the top of the config.
 
 Variant names match in any case, so `"Light"` in `variants` applies to the theme variant `light`.
@@ -107,7 +109,7 @@ Variant names match in any case, so `"Light"` in `variants` applies to the theme
 ### A flag over a config
 
 ```bash
-ghost-shot screen.ansi -c docs.json --border.radius 0 -o screen.png
+ghost-shot status.ansi -c docs.json --border.radius 0 -o status.png
 ```
 
 Both images get square corners. A flag wins over the variant too, so `--shadow.color '#000000aa'`
@@ -121,17 +123,17 @@ would give both images that shadow, the light one included.
 Themes given with `--theme` replace the config's themes as a whole:
 
 ```bash
-ghost-shot screen.ansi -c docs.json --theme Nord -o screen.png
-# Writes only screen.png, in Nord
+ghost-shot status.ansi -c docs.json --theme Nord -o status.png
+# Writes only status.png, in Nord
 ```
 
 The config's `light` variant then has no image to apply to, and goes unused. Name the variants on
 the command line to keep them:
 
 ```bash
-ghost-shot screen.ansi -c docs.json -o screen.png \
+ghost-shot status.ansi -c docs.json -o status.png \
     --theme dark=Nord --theme light="GitHub Light Default"
-# screen-light.png still gets the lighter shadow
+# status-light.png still gets the lighter shadow
 ```
 
 A variant in `variants` that neither the config's themes nor the command line's name is a
@@ -147,8 +149,10 @@ A font is either a built-in family or files, never a mix. Whatever sets a font l
 whole choice before it: a config with `font.file` and the flag `--font jetbrains-mono` draws with
 JetBrains Mono alone. As in freeze, `font.file` wins over `font.family` when one config sets both.
 
-The theme variants of a [running command]({{< ref "running-commands.md" >}}) share one terminal,
-so a variant there cannot change the font, its size or the line height.
+A variant may change the font for a file, or for a command run without `--size`, whose output is
+replayed for each image. With `--size`, every variant shares one live terminal, so a font, font size
+or line height in a variant must keep the cells the same size in pixels.
+[Several themes]({{< ref "running-commands.md#several-themes" >}}) explains why.
 
 ## Using a freeze config
 

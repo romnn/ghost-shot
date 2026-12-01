@@ -6,9 +6,13 @@ weight: 8
 
 # Troubleshooting
 
-When `ghost-shot` cannot make every image, it prints one line starting with `ghost-shot:`, exits
-with status 1 and writes no image at all. A mistake on the command line itself, such as a missing
-value, starts with `error:` instead and exits with status 2.
+When `ghost-shot` fails, it prints an error starting with `ghost-shot:`, sometimes over several
+lines, and exits with status 1. A mistake on the command line itself, such as a missing value,
+starts with `error:` instead and exits with status 2.
+
+A failure while reading the input, running the command or drawing writes no image. The images are
+written one after another once all of them are drawn, so only a failed write, such as to a name that
+is a directory, can leave the images before it written.
 
 Search this page for the start of the message. The sections follow what you were doing.
 
@@ -41,12 +45,15 @@ reasons:
 ghost-shot: the command did not settle within the 30s timeout
 ```
 
-With `--size`, a shot waits for the screen to show something and then hold still for 500 ms. The
-screen either kept changing, such as with a spinner, a clock or a progress bar, or stayed blank.
+With `--size`, a shot waits for the screen to show something and then hold still for 500 ms. Two
+kinds of screen never do:
 
-Wait in a scenario until the animation is over, such as with `wait` for the text that follows it.
-A program that redraws a clock every second cannot be taken while it runs. Turn the clock off in the
-program, if it has an option for that.
+- **A screen that changes more often than every 500 ms,** such as a spinner or a progress bar. A
+  clock that redraws once a second still settles between its updates. Wait in a scenario until the
+  animation is over, such as with `wait` for the text that follows it.
+- **A blank screen while the command keeps running.** A command that exits successfully is taken
+  even when its screen is blank, but one that stays blank and keeps running never settles. Check
+  that the command draws anything at this `--size` and with its environment.
 
 ### The command did not show a text
 
@@ -55,8 +62,11 @@ ghost-shot: the command did not show "Services" within the 30s timeout
 ```
 
 A scenario's `wait` never found the text on one row of the screen. The text may be spelled or spaced
-differently on screen, wrap across two rows, or be cut off by a narrower `--size`. A `shot` just
-before the `wait` shows the screen it looked at.
+differently on screen, wrap across two rows, or be cut off by a narrower `--size`.
+
+To see the screen the `wait` looked at, copy the scenario and end the copy with a `shot` where the
+`wait` was. A `shot` before the failing `wait` writes nothing, because the images are written only
+once the whole scenario has succeeded.
 
 ### Sleeping would pass the timeout
 
@@ -77,8 +87,15 @@ ghost-shot: the command failed, Exited with code 1
 The command exited with an error. `ghost-shot` takes no image of a failed command, even one that
 printed what you wanted first.
 
-If the command fails on purpose, as `diff` does when the files differ, ignore its exit code in a
-shell: `-x "sh -c 'diff --color=always -u old new; true'"`.
+Some commands report a finding with a status of their own. `diff` exits with 1 when the files
+differ and with 2 when it fails, such as on a missing file. Accept only the status you expect in a
+shell, so a real failure still fails the capture:
+
+```bash
+printf 'red\ngreen\nblue\n' > old.txt
+printf 'red\nyellow\nblue\n' > new.txt
+ghost-shot -x "sh -c 'diff --color=always -u old.txt new.txt; [ \$? -le 1 ]'" -o diff.png
+```
 
 ### The command ended before the screen showed a text
 
@@ -87,8 +104,8 @@ ghost-shot: the command ended before the screen showed "Services"
 ```
 
 The command exited successfully while a `wait` still looked for its text. Check that the command
-runs as you expect, with its directory and environment, by running it with a shot instead of the
-`wait`.
+runs as you expect, with its directory and environment, by ending a copy of the scenario with a
+`shot` in place of the `wait`.
 
 ### The command ended within a synchronized update
 
@@ -97,8 +114,8 @@ ghost-shot: the command ended within a synchronized update it never drew
 ```
 
 The program began a synchronized update, in which a terminal shows nothing until it ends, and
-exited before ending it. A terminal would never have shown that last frame. This points to a
-program that crashed or was interrupted while drawing.
+exited before ending it, even if it exited successfully. A terminal would never have shown that
+last frame. This points to a program that crashed or was interrupted while drawing.
 
 ### The command could not be started
 
@@ -193,24 +210,39 @@ A file or standard input is limited to 16 MiB.
 
 ## Images that are too large
 
-An image, a screen or a kitty graphics image may have at most 33,554,432 pixels, about 5800 by
-5800:
+`ghost-shot` draws at most 33,554,432 pixels, about 5800 by 5800, at each of these points.
 
 ```text
 ghost-shot: a screen of 900x900 cells is more pixels than ghost-shot draws
-ghost-shot: the image would be 17080 by 20480 pixels, more than ghost-shot draws
+```
+
+A file, or a command run without `--size`, is laid out on a screen of its size in cells times the
+cell size in pixels, 17 by 34 with the defaults. That screen is checked before `--width` and
+`--height` crop it, so cropping does not help. Use a smaller `--size`, `--font.size` or `--scale`.
+
+```text
+ghost-shot: the image would be 15380 by 30680 pixels, more than ghost-shot draws
+```
+
+The finished image, with its padding, margin and window, is too large. For a command run with
+`--size`, this is the only check on the screen's size, so `--width` and `--height` can crop a large
+screen until the image fits.
+
+```text
 ghost-shot: the kitty images are more pixels than ghost-shot draws
 ```
 
-Make the screen smaller with `--size`, or the cells with `--font.size` or `--scale`. With the
-defaults, a cell is 17 by 34 pixels.
+The kitty graphics images on one screen are counted together, each distinct image once, at the
+size the program sent it in. `--scale` and `--size` do not shrink them. Have the program send
+smaller images.
 
 ```text
 ghost-shot: the shots are more than ghost-shot keeps until it draws them; take fewer
 ```
 
-A scenario's shots are kept until the program is done. Split a scenario with many large shots into
-several runs.
+A scenario's shots are kept until the program is done: their distinct kitty images share the same
+budget, and their cells, counted for every shot and theme, may number at most 2,000,000. Split a
+scenario with many large shots into several runs.
 
 ```text
 ghost-shot: a terminal of 1000x1000 cells of 134x269 pixels is more pixels than a terminal reports
@@ -234,14 +266,16 @@ them as blanks with `--allow-missing-glyphs`.
 ### A font cannot be used
 
 ```text
+ghost-shot: failed to read nosuch: No such file or directory (os error 2)
 ghost-shot: there is no built-in font family nosuch; they are geist-mono, jetbrains-mono, ibm-plex-mono, source-code-pro
-ghost-shot: styles.ansi is not a font file
+ghost-shot: status.ansi is not a font file
 ghost-shot: DejaVuSansMono.ttf is a second regular face
 ghost-shot: --font takes at most four font files: regular, bold, italic and bold italic
 ```
 
-- **No family:** `--font` took the value as a family name, since it is a single value without a
-  font file of that name. Check the spelling, or give the file's path.
+- **Failed to read:** `--font` reads a value that is not a built-in family's name as a file, so a
+  misspelled family name is a missing file. Check the spelling, or give the file's path.
+- **No family:** `--font.family`, or a config's `font.family`, names no built-in family.
 - **Not a font file:** the file is not a TrueType or OpenType font.
 - **A second face:** two files have the same weight and style. Give one file per face: regular,
   bold, italic and bold italic.
@@ -262,7 +296,7 @@ ghost-shot: catppuccin latte is neither a built-in theme nor a theme file that c
 ```
 
 Theme names are exact, upper and lower case included: `"Catppuccin Latte"`.
-[Themes]({{< ref "themes.md#picking-a-theme" >}}) says where to find the
+[Themes]({{< ref "themes.md#finding-a-themes-name" >}}) says where to find the
 names.
 
 ### A theme file has a wrong line
@@ -352,7 +386,15 @@ What to change for each message after the line number:
 ghost-shot: failed to write docs/shots/less.png: No such file or directory (os error 2)
 ```
 
-The directory of `-o` does not exist. `ghost-shot` creates no directories, so create it first.
+The directory of `-o` does not exist, or the name is taken by a directory. `ghost-shot` creates no
+directories, so create it first.
+
+Images are written one after another, so the images before the one that failed are already
+written, such as `status.png` when `status-light.png` is a directory:
+
+```text
+ghost-shot: failed to write status-light.png: Is a directory (os error 21)
+```
 
 ## The image looks wrong
 

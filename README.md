@@ -280,10 +280,12 @@ An output ending in `.svg` writes the same image as SVG, at the PNG's size in pi
 ghost-shot styles.ansi -o styles.svg
 ```
 
-Text is drawn as glyph outlines, each defined once, so the SVG looks the same in every viewer
-without fonts, but its text cannot be selected. Kitty images and color emoji are embedded as PNG.
+Text is drawn as glyph outlines, each defined once, so the SVG needs no installed fonts, but its
+text cannot be selected. Kitty images and color emoji are embedded as PNG.
 An SVG carries the outlines of the glyphs it shows: the built-in fonts' licenses allow that, and a
 font of your own must too.
+[SVG output](https://romnn.github.io/ghost-shot/docs/svg/) covers how viewers draw it and its file
+size.
 
 ## Compared to freeze
 

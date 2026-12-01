@@ -24,6 +24,8 @@ short version.
   the screen once it holds still. This suits programs that keep running or draw a full screen, such
   as a pager, a TUI or a progress display.
 
+Run in a git repository with a `README.md`:
+
 ```bash
 # A report that prints lines and ends
 ghost-shot -x "git --no-pager log --oneline -5" -o log.png
@@ -55,10 +57,14 @@ environment `ghost-shot` runs in, with two variables set:
 - **`TERM`** is `xterm-256color`.
 - **`COLORTERM`** is `truecolor`.
 
-`--env NAME=VALUE` sets another variable or replaces one of these, and can be repeated. Pin what the
-output depends on, so the image comes out the same on every run:
+`--env NAME=VALUE` sets another variable or replaces one of these, and can be repeated.
 
-{{< command `ghost-shot -x "date" --env TZ=UTC --env LC_ALL=C -o date.png` >}}
+The same `ghost-shot` binary, given the same output, options and files, writes the same bytes. The
+command's own output is yours to pin: one that prints the time, random data or details of the
+machine prints something else on the next run. Pin what it reads from the environment, such as the
+time zone and the language, here for the times and month names `ls -l` prints:
+
+{{< command `ghost-shot -x "ls -l" --env TZ=UTC --env LC_ALL=C -o ls.png` >}}
 
 ## What the command sees
 
@@ -85,18 +91,26 @@ point. `--font`, `--font.size`, `--line-height` and `--scale` change it.
 Programs ask the terminal for the cursor's position, its size, its modes and its colors, and wait
 for the answer. `ghost-shot` answers these as Ghostty does, including two answers of its own:
 
-- **The color scheme** is dark or light by the first theme's background, as Ghostty decides it.
+- **The color scheme** is dark or light by the first image's background, as Ghostty decides it.
+  That is its theme's background, or `--background` when one is given.
 - **The terminal's name** is the value of `TERM`, so `--env TERM=xterm-ghostty` reports Ghostty's
   own name. The program then needs that name's terminfo entry installed.
 
-### The colors of several themes
+### Several themes
 
-With several `--theme` options, the command runs once and sees the first theme's colors
-throughout. Every other image recolors the same screen with its theme.
+Several themes, from repeated `--theme` options or a config's `theme` object, still run the command
+once. It sees the first image's colors throughout, and answers the color queries above for that
+image only. What the other images get depends on `--size`:
+
+- **Without `--size`,** the command's output is replayed once per image, in a terminal of that
+  image's colors and cell size. An image may therefore use another font, font size or line height.
+- **With `--size`,** each image recolors the one live screen. Every image must have cells of the
+  same size in pixels, so a variant can change the font only to one with the same cell size, such
+  as `jetbrains-mono` in place of the default `geist-mono`.
 
 A program that picks its colors from the terminal's background, such as one that switches to a
-light palette on a light background, draws for the first theme. Capture it once per theme instead,
-with one run each.
+light palette on a light background, draws for the first image in every image. Capture it once per
+theme instead, with one run each.
 
 ## How the size is found
 
@@ -130,10 +144,16 @@ With `--size`, the screen is taken once it settles. It settles at whichever come
 
 - the screen shows something, such as text, a colored cell or an image, and has not changed for
   500 ms, with no synchronized update open;
-- the command has ended and exited successfully.
+- the command has ended and exited successfully, even with a blank screen.
 
-The command is then stopped. A screen that keeps changing, such as a spinner or a clock, never
-settles, and the capture fails at the timeout.
+The command is then stopped. Some screens never settle, and the capture fails at the timeout:
+
+- **A screen that changes more often than every 500 ms,** such as a spinner. A clock that redraws
+  once a second settles between its updates.
+- **A blank screen while the command keeps running.**
+
+A command that ends inside a synchronized update it never finished fails at once, even when it
+exits successfully, since a terminal would never have shown that frame.
 
 In both cases the command must exit successfully if it exits. A command that exits with an error
 fails the capture, even after it drew what you wanted.
@@ -161,8 +181,9 @@ These are the usual causes, and what to change:
 - **The program keeps running,** such as a server or a watch mode. Give `--size`, so the screen is
   taken once it holds still.
 - **The program fills the width.** Without `--size`, it draws 1000 columns. Give `--size`.
-- **The command exits with an error on purpose,** as `diff` does when the files differ. Ignore its
-  exit code in a shell: `ghost-shot -x "sh -c 'diff --color=always -u old new; true'" -o diff.png`.
+- **The command exits with an error on purpose,** as `diff` does with status 1 when the files
+  differ. Accept that status in a shell, and keep failing on any other, such as 2 for a missing
+  file. [Troubleshooting]({{< ref "troubleshooting.md#the-command-failed" >}}) shows it.
 - **The command writes nothing.** Without `--size`, there is nothing to measure. Give `--size` to
   take the blank screen, or check why the command is silent.
 - **The program resizes the terminal,** such as by switching to 132 columns. A screenshot has one

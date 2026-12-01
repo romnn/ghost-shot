@@ -73,8 +73,17 @@ key ctrl+c
 ```
 
 Each key is encoded for the keyboard mode the program has turned on at that moment, such as
-application cursor keys or the kitty keyboard protocol. After each key, `ghost-shot` reads what the
-program has already written in answer, so a key that changes the mode is honored by the next one.
+application cursor keys or the kitty keyboard protocol. Between two keys, `ghost-shot` reads only
+the output that has already arrived, and does not wait for more. A key that makes the program
+switch modes, such as one that opens another screen, can therefore be followed by keys encoded for
+the old mode. Wait for the new screen before pressing more keys:
+
+```bash
+# Opens the details view, which may switch cursor-key mode.
+key enter
+wait "Details"
+key down down
+```
 
 A key is one of these names:
 
@@ -96,8 +105,12 @@ Waits until the screen settles:
 - it has not changed for 500 ms, counted from the start of the step at the earliest;
 - no synchronized update is open.
 
-The screen also counts as settled once the command has ended and exited successfully. Counting from
-the start of the step gives a key sent just before it time to show.
+Counting from the start of the step gives a key sent just before it time to show.
+
+The screen also counts as settled once the command has ended and exited successfully, even when it
+is blank. A blank screen while the command keeps running never settles, and the step fails at the
+timeout. A command that ends inside a synchronized update it never finished fails the step, even
+when it exits successfully.
 
 Use `settle` between keys when the next key needs the screen the previous one leads to, and no text
 marks that screen for a `wait`.
@@ -132,8 +145,8 @@ Settles, as `settle` does, then takes the screen as the image `NAME`.
 - **Names** are letters, digits, `-` and `_`, and two shots cannot share a name in any case.
 
 With a scenario, only the shots are written, and `-o` itself is not. The images are drawn once the
-program is done, and written only when all of them have been drawn, so a run that fails writes no
-image.
+program is done, and written one after another once all of them have been drawn. A step that fails
+therefore writes no image, not even the shots before it.
 
 ## Without a scenario
 
@@ -197,4 +210,5 @@ Build a scenario up one step at a time:
 
 When a step fails, a lower `--timeout`, such as `--timeout 5s`, makes it fail sooner while you
 work on it. A `wait` that never matches usually looks for text that wraps or is spaced differently
-on screen; a shot taken just before it shows the screen it waited on.
+on screen. To see the screen it waited on, end a copy of the scenario with a `shot` in place of the
+`wait`: a shot before a step that fails is never written.

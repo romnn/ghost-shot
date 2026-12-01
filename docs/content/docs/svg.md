@@ -7,9 +7,12 @@ weight: 7
 # SVG output
 
 An output whose name ends in `.svg` writes the image as SVG instead of PNG. It holds the same
-layout, at the same size, as vector shapes that stay sharp at any zoom:
+layout, at the same size, mostly as vector shapes:
 
-{{< command `ghost-shot styles.ansi -o styles.svg` >}}
+{{< command `ghost-shot status.ansi -o status.svg` >}}
+
+`status.ansi` is the report [Getting started]({{< ref "getting-started.md#2-render-lines-of-text" >}})
+writes.
 
 The extension decides the format in any case, so `.SVG` works too. Everything else, from themes to
 scenario shots, works as it does for PNG: `shot overview` with `-o docs/out.svg` writes
@@ -21,12 +24,20 @@ The README's [SVG](https://github.com/romnn/ghost-shot#svg) section shows the sh
 
 - **Size:** the SVG's `width` and `height` are the PNG's size in pixels, so it shows at the same
   size. `--scale`, 2 by default, sets both.
-- **Text:** each character is drawn as its glyph's outline, defined once and reused wherever the
-  character appears. The SVG needs no fonts installed to look right, but its text cannot be
-  selected, copied or searched.
+  These parts are vectors, and stay sharp at any zoom:
+
+- **Text** from an outline font: each character is drawn as its glyph's outline, defined once and
+  reused wherever the character appears. The SVG needs no fonts installed to look right, but its
+  text cannot be selected, copied or searched.
 - **Line art:** box drawing, blocks, braille and powerline triangles are shapes, defined once each.
-- **Pictures:** kitty graphics images and color emoji are embedded as PNG inside the SVG.
-- **Shadow:** the window's shadow is an SVG blur filter, which the viewer draws.
+- **The window:** its background, border, corners, controls and cell backgrounds.
+- **The shadow:** an SVG blur filter, which the viewer draws.
+
+These parts stay pixels, embedded as PNG inside the SVG, and blur when zoomed past their size:
+
+- **kitty graphics images**, at the size the program sent them;
+- **color emoji**, drawn as the PNG draws them;
+- **glyphs a font has only as bitmaps.**
 
 ## How viewers show it
 
@@ -47,8 +58,8 @@ fonts, scripts or external files.
 
 ## File size
 
-Text-heavy screens are usually smaller as SVG, since each glyph is stored once. The example's styled
-line is 11 KB as SVG and 20 KB as PNG. A screen full of images or emoji is larger, since those are
+Text-heavy screens are usually smaller as SVG, since each glyph is stored once. The report above is 14 KB
+as SVG and 24 KB as PNG. A screen full of images or emoji is larger, since those are
 embedded as PNG data.
 
 ## Font licenses

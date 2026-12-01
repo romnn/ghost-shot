@@ -1,26 +1,25 @@
 ---
 title: Themes
-description: Picking one of Ghostty's themes, writing a dark and a light image in one run, how the images are named, and writing a theme file of your own.
+description: Finding a theme's exact name, how the images of several themes are named, themes from a config, themes for a running command, and writing a theme file of your own.
 weight: 5
 ---
 
 # Themes
 
 A theme sets the terminal's colors: the default foreground and background, and the palette that
-colored output picks from. This page covers picking a theme, writing several images from one run,
-and writing a theme of your own.
+colored output picks from. The README's [Themes](https://github.com/romnn/ghost-shot#themes)
+section shows how to pick one and how to write a dark and a light image in one run. This page
+covers the details around that: names, file naming, configs, running commands and theme files of
+your own.
 
-The README's [Themes](https://github.com/romnn/ghost-shot#themes) section shows the short version.
+The examples render `status.ansi`, the report
+[Getting started]({{< ref "getting-started.md#2-render-lines-of-text" >}}) writes.
 
-## Picking a theme
+## Finding a theme's name
 
-`--theme` takes a theme from Ghostty's collection by its exact name, upper and lower case included:
-
-{{< command `ghost-shot styles.ansi --theme "Catppuccin Latte" -o styles.png` >}}
-
-The collection has 914 themes, from
-[iTerm2-Color-Schemes](https://iterm2colorschemes.com), at the release Ghostty pins. Their names are
-the lines starting with `# theme:` in
+`--theme` takes a theme from Ghostty's collection by its exact name, upper and lower case included.
+The collection has 914 themes, from [iTerm2-Color-Schemes](https://iterm2colorschemes.com), at the
+release Ghostty pins. Their names are the lines starting with `# theme:` in
 [`ghostty-themes.txt`](https://github.com/romnn/ghost-shot/blob/main/crates/ghost-shot/themes/ghostty-themes.txt).
 
 A name that is not a built-in theme is read as a theme file's path. A file that shares a built-in
@@ -30,29 +29,17 @@ theme's name is given as `./name`. A misspelled name therefore reports a missing
 ghost-shot: catppuccin latte is neither a built-in theme nor a theme file that can be read: No such file or directory (os error 2)
 ```
 
-Without `--theme`, the image has Ghostty's default colors: white text on `#282c34`, and Ghostty's
+Without a theme, the image has Ghostty's default colors: white text on `#282c34`, and Ghostty's
 palette. `--background` replaces any theme's background, which is also the window's color.
 
-## A dark and a light image from one run
+## How the images are named
 
-Repeat `--theme`, with a variant name and `=` before each theme. Each theme writes one image from
-the same input:
-
-```bash
-ghost-shot styles.ansi -o styles.png \
-    --theme dark="GitHub Dark High Contrast" --theme light="Catppuccin Latte"
-# Writes styles.png and styles-light.png
-```
-
-![bold, dim, italic, inverse, red and default text in GitHub Dark High Contrast](/screenshots/themes.png)
-
-![the same text in Catppuccin Latte](/screenshots/themes-light.png)
-
-### How the images are named
+With several themes, each writes one image of the same input:
 
 - **The first theme** is written to `-o` itself. Its variant name is optional.
 - **Every other theme** needs a variant name, and is written to `-o`'s name with `-<variant>` before
-  the extension, such as `styles-light.png`.
+  the extension: `--theme dark=Nord --theme light="Catppuccin Latte" -o status.png` writes
+  `status.png` and `status-light.png`.
 - **Variant names** are letters, digits, `-` and `_`, so they fit in a file name, and no two may be
   the same in any case.
 
@@ -60,33 +47,47 @@ The order is yours. Put first the image that viewers without a color scheme pref
 since a `<picture>` falls back to its plain `src`. With `--theme light=… --theme dark=…`, the light
 image takes `-o` and the dark one gets `-dark`.
 
-All images are drawn before any is written, so a theme that fails writes no image at all.
+A theme that cannot be loaded stops the run before anything is drawn. The images are written one
+after another once all of them are drawn, so a write that fails, such as to a name that is a
+directory, can leave the images before it written.
 
-### Variants in a config
+## Themes from a config
 
-A config sets the same themes with an object, and can give each variant options of its own, such as
-a lighter shadow for the light image:
+A config's `theme` object selects the themes without any `--theme` flag, and can give each variant
+options of its own, such as a lighter shadow for the light image:
 
 ```json {title="docs.json"}
 {
-    "theme": { "dark": "GitHub Dark High Contrast", "light": "Catppuccin Latte" },
+    "theme": { "dark": "Nord", "light": "Catppuccin Latte" },
     "variants": { "light": { "shadow": { "color": "#0000001f" } } }
 }
 ```
 
-[Configuration files]({{< ref "configuration.md#which-value-wins" >}}) shows how those options layer
-with flags.
+```bash
+ghost-shot status.ansi -c docs.json -o status.png
+# Writes status.png and status-light.png
+```
 
-### Variants of a running command
+`--theme` on the command line replaces the config's themes as a whole.
+[Configuration files]({{< ref "configuration.md#which-value-wins" >}}) shows how the options
+layer.
 
-A command run with `--execute` runs once, whatever the number of themes. It sees the first theme's
-colors, and every other image recolors the same screen:
+## Themes for a running command
 
-- A program that chooses colors by the terminal's background draws for the first theme in every
-  image.
-- Truecolor output, which names its colors directly, stays the same in every image.
+A command run with `--execute` runs once, whatever the number of themes, and sees the first image's
+colors. A program that chooses its colors by the terminal's background therefore draws for the
+first image in every image, and truecolor output, which names its colors directly, stays the same
+in every image. When the light image needs the program's own light colors, run `ghost-shot` once
+per theme.
 
-When the light image needs the program's own light colors, run `ghost-shot` once per theme. Each
+How the other images are made depends on `--size`:
+
+- **Without `--size`,** the command's output is replayed for each image, which may then use its own
+  font and cell size.
+- **With `--size`,** each image recolors the one live screen, so all must have cells of the same
+  size in pixels.
+
+[Several themes]({{< ref "running-commands.md#several-themes" >}}) has the details, and each
 [scenario]({{< ref "scenarios.md#shot-name" >}}) shot is written once per theme, with the same
 naming.
 
@@ -138,7 +139,7 @@ palette = 240=#d0d7de
 
 Use it like a built-in theme, here as the light variant:
 
-{{< command `ghost-shot screen.ansi --theme dark="Catppuccin Mocha" --theme light=latte-gray.theme -o screen.png` >}}
+{{< command `ghost-shot status.ansi --theme dark="Catppuccin Mocha" --theme light=latte-gray.theme -o status.png` >}}
 
 A line the file cannot use fails the run, and the error names the line:
 

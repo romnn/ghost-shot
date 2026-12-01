@@ -3,7 +3,7 @@ title: ghost-shot
 description: Terminal screenshots drawn by Ghostty's terminal core, as PNG or SVG, from ANSI files or running programs.
 intro:
     lead: "**Terminal screenshots** drawn by Ghostty's terminal core."
-    detail: PNG or SVG for READMEs and docs, from a recorded file or a running program. The same input always gives the same bytes.
+    detail: PNG or SVG for READMEs and docs, from a recorded file or a running program. The same binary, input and options give the same bytes.
     install:
         - via: Homebrew
           command: brew install --cask romnn/tap/ghost-shot
@@ -20,7 +20,8 @@ intro:
 ## How it works
 
 1. **Reads** terminal output from a file, or runs a command in a terminal of its own.
-2. **Emulates** the terminal with `libghostty-vt`, so escape sequences draw exactly as in Ghostty.
+2. **Emulates** the terminal with `libghostty-vt`, Ghostty's core, which turns the bytes into the
+   screen they leave: text, colors, styles and kitty images, without the cursor.
 3. **Draws** the screen with built-in fonts in a window, once per theme.
 
 ## Get started
