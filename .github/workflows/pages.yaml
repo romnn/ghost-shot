@@ -41,8 +41,7 @@ jobs:
             # Go, Hugo and illumine come from mise.
             - uses: jdx/mise-action@v5
               with:
-                  # The lockfile is written by this mise or newer.
-                  version: 2026.11.15
+                  auto_update: true
                   install: false
                   cache: true
                   env: false
