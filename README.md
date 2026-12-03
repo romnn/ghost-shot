@@ -129,7 +129,7 @@ Options:
       --size <COLSxROWS>                The terminal's size in cells, such as `80x24`
       --theme <[VARIANT=]THEME>         `default`, a theme from Ghostty's collection, or a theme file
   -b, --background <BACKGROUND>         The terminal's background and the window's color
-  -m, --margin <MARGIN>                 Transparent space around the window in points [default: 0]
+  -m, --margin <MARGIN>                 Transparent space around the window in points [default: fit shadow]
   -p, --padding <PADDING>               Space between the window's edge and the text [default: 20]
       --window[=<BOOL>]                 Draws macOS-style window controls
   -W, --width <WIDTH>                   The image's width in points, margin included
@@ -232,7 +232,6 @@ a time. A `variants` object sets options for one theme variant's image:
     "theme": { "dark": "GitHub Dark High Contrast", "light": "Catppuccin Latte" },
     "window": true,
     "border": { "radius": 8 },
-    "margin": 40,
     "shadow": { "blur": 20, "color": "#00000066" },
     "variants": { "light": { "shadow": { "color": "#0000001f" } } }
 }

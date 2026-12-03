@@ -22,7 +22,6 @@ const FULL: &str = indoc! {r#"
         "window": true,
         "border": { "radius": 8, "width": 1 },
         "shadow": { "blur": 24, "y": 12 },
-        "margin": [50, 60, 70, 60],
         "font": { "family": "JetBrains Mono" }
     }
 "#};

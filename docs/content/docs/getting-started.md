@@ -143,12 +143,12 @@ of your own.
 
 ## 7. Put it in a window
 
-freeze's window flags draw a window around the screen. A shadow is drawn inside the image, so it
-needs a margin to show:
+freeze's window flags draw a window around the screen. Ghost Shot adds a transparent margin
+around the window so the shadow can fade out.
 
 ```bash
 ghost-shot status.ansi -o status-window.png --window --border.radius 8 \
-    --margin 30 --shadow.blur 12 --shadow.y 6 --shadow.color '#00000066'
+    --shadow.blur 12 --shadow.y 6 --shadow.color '#00000066'
 ```
 
 `-c full` gives freeze's full look in one flag. A [configuration file]({{< ref "configuration.md" >}})

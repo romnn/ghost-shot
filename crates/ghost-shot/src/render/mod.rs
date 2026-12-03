@@ -38,8 +38,8 @@ pub struct Sides {
 pub struct Frame {
     /// The pixels per point.
     pub scale: f32,
-    /// The transparent space around the window, where its shadow falls.
-    pub margin: Sides,
+    /// The transparent space around the window, or `None` to fit its shadow.
+    pub margin: Option<Sides>,
     /// The space between the window's edge and the screen.
     pub padding: Sides,
     /// Whether to draw macOS-style window controls above the screen.
@@ -115,6 +115,16 @@ impl Format {
 pub struct Rendered {
     pub bytes: Vec<u8>,
     pub missing: Vec<String>,
+    pub shadow_clipping: Option<ShadowClipping>,
+}
+
+/// How to fit the shadow when the requested margin is too small.
+#[derive(Clone, Copy)]
+pub struct ShadowClipping {
+    pub margin: Sides,
+    /// Whether fixed dimensions also need to grow to fit the margin and window.
+    pub narrow: bool,
+    pub short: bool,
 }
 
 /// Renders `grid` in `frame` with `fonts`, whose cells measure `metrics`, as `format`.
@@ -146,6 +156,7 @@ struct Layout {
     screen_width: u32,
     screen_height: u32,
     shadow: Option<shadow::Shadow>,
+    shadow_clipping: Option<ShadowClipping>,
     /// The pixels per point, for the window controls, or `None` without them.
     controls: Option<f32>,
 }
@@ -153,35 +164,59 @@ struct Layout {
 impl Layout {
     fn new(grid: &Grid, metrics: Metrics, frame: &Frame) -> eyre::Result<Self> {
         let px = |points: f32| u32::try_from(round(points * frame.scale)).unwrap_or(0);
-        let [margin, mut padding] = [frame.margin, frame.padding].map(|sides| PixelSides {
+        let pixels = |sides: Sides| PixelSides {
             top: px(sides.top),
             right: px(sides.right),
             bottom: px(sides.bottom),
             left: px(sides.left),
+        };
+        let mut padding = pixels(frame.padding);
+        let shadow = frame.shadow;
+        let shadow = (shadow.color.a != 0
+            && (shadow.blur > 0.0 || shadow.x != 0.0 || shadow.y != 0.0))
+            .then(|| shadow::Shadow {
+                sigma: shadow.blur * frame.scale,
+                x: round(shadow.x * frame.scale),
+                y: round(shadow.y * frame.scale),
+                color: shadow.color,
+            });
+        let required = shadow
+            .as_ref()
+            .map_or_else(PixelSides::default, shadow::Shadow::margin);
+        let margin = frame.margin.map_or(required, pixels);
+        let border = px(frame.border.width);
+        let width = frame.width.map(px);
+        let height = frame.height.map(px);
+        let narrow = width.is_some_and(|width| width <= required.horizontal() + 2 * border);
+        let short = height.is_some_and(|height| height <= required.vertical() + 2 * border);
+        if frame.margin.is_none() && shadow.is_some() && (narrow || short) {
+            eyre::bail!(
+                "the image is too small to fit the window and its shadow. increase --width or --height, or reduce the shadow"
+            );
+        }
+        let shadow_clipping = (!margin.covers(required)).then(|| ShadowClipping {
+            margin: required.in_points(frame.scale),
+            narrow,
+            short,
         });
         if frame.controls {
             padding.top += px(CONTROL_PADDING);
         }
         let screen_width = u32::try_from(grid.cols())? * metrics.cell_width;
         let screen_height = u32::try_from(grid.rows.len())? * metrics.cell_height;
-        let window_width = frame
-            .width
-            .map_or(padding.left + screen_width + padding.right, |width| {
-                px(width).saturating_sub(margin.left + margin.right)
-            });
-        let window_height = frame
-            .height
-            .map_or(padding.top + screen_height + padding.bottom, |height| {
-                px(height).saturating_sub(margin.top + margin.bottom)
-            });
-        let width = margin.left + window_width + margin.right;
-        let height = margin.top + window_height + margin.bottom;
+        let window_width = width.map_or(padding.left + screen_width + padding.right, |width| {
+            width.saturating_sub(margin.horizontal())
+        });
+        let window_height = height.map_or(padding.top + screen_height + padding.bottom, |height| {
+            height.saturating_sub(margin.vertical())
+        });
+        let width = margin.horizontal() + window_width;
+        let height = margin.vertical() + window_height;
         if u64::from(width) * u64::from(height) > MAX_PIXELS {
             eyre::bail!(
                 "the image would be {width} by {height} pixels, more than ghost-shot draws"
             );
         }
-        let shadow = frame.shadow;
         Ok(Self {
             width,
             height,
@@ -192,7 +227,7 @@ impl Layout {
                 height: window_height,
             },
             radius: px(frame.border.radius),
-            border: px(frame.border.width),
+            border,
             border_color: frame.border.color,
             padding,
             // The screen is cropped to the window less its padding.
@@ -200,14 +235,8 @@ impl Layout {
                 .min(window_width.saturating_sub(padding.left + padding.right)),
             screen_height: screen_height
                 .min(window_height.saturating_sub(padding.top + padding.bottom)),
-            shadow: (shadow.blur > 0.0 || shadow.x != 0.0 || shadow.y != 0.0).then(|| {
-                shadow::Shadow {
-                    sigma: shadow.blur * frame.scale,
-                    x: round(shadow.x * frame.scale),
-                    y: round(shadow.y * frame.scale),
-                    color: shadow.color,
-                }
-            }),
+            shadow,
+            shadow_clipping,
             controls: frame.controls.then_some(frame.scale),
         })
     }
@@ -285,6 +314,7 @@ fn png(grid: &Grid, fonts: &Fonts, metrics: Metrics, layout: &Layout) -> eyre::R
     Ok(Rendered {
         bytes: pixmap.encode_png()?,
         missing,
+        shadow_clipping: layout.shadow_clipping,
     })
 }
 
@@ -347,12 +377,38 @@ fn draw_window(
     })
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Default)]
 struct PixelSides {
     top: u32,
     right: u32,
     bottom: u32,
     left: u32,
+}
+
+impl PixelSides {
+    fn horizontal(self) -> u32 {
+        self.left + self.right
+    }
+
+    fn vertical(self) -> u32 {
+        self.top + self.bottom
+    }
+
+    fn covers(self, required: Self) -> bool {
+        self.top >= required.top
+            && self.right >= required.right
+            && self.bottom >= required.bottom
+            && self.left >= required.left
+    }
+
+    fn in_points(self, scale: f32) -> Sides {
+        Sides {
+            top: float(self.top) / scale,
+            right: float(self.right) / scale,
+            bottom: float(self.bottom) / scale,
+            left: float(self.left) / scale,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy)]

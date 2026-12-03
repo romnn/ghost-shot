@@ -642,6 +642,6 @@ pub fn round(value: f32) -> i32 {
     clippy::cast_possible_truncation,
     reason = "font metrics are a few dozen pixels, and `as` saturates any float outside i32"
 )]
-fn ceil(value: f32) -> i32 {
+pub(crate) fn ceil(value: f32) -> i32 {
     value.ceil() as i32
 }

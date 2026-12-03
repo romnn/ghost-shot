@@ -19,9 +19,9 @@ own config, so a command line alone always says how an image is drawn.
 `-c` takes one of these:
 
 - **`base`,** a preset that draws with JetBrains Mono, and `ghost-shot`'s defaults otherwise.
-- **`full`,** a preset with freeze's full look: window controls, corners rounded by 8 points, a
-  1-point border, a shadow blurred by 24 points and moved 12 points down, a margin of 50, 60, 70 and
-  60 points, and JetBrains Mono.
+- **`full`,** a preset with window controls, corners rounded by 8 points, a 1-point border, a
+  shadow blurred by 24 points and moved 12 points down, and JetBrains Mono. The margin fits the
+  shadow automatically.
 - **`user`,** your own config at `$XDG_CONFIG_HOME/ghost-shot/user.json`, or at
   `~/.config/ghost-shot/user.json` when `XDG_CONFIG_HOME` is unset or not an absolute path.
 - **A path to a file.** A file named `base`, `full` or `user` is given as `./base`.
@@ -39,7 +39,7 @@ Every key matches a flag, and takes the same values:
 | `variants`      | An object of variant names and options for that variant         | none              |
 | `window`        | `true` or `false`                                               | `--window`        |
 | `padding`       | Points: `20`, `[20, 30]`, `[10, 20, 30, 40]` or `"20,30"`       | `--padding`       |
-| `margin`        | Points, given like `padding`                                    | `--margin`        |
+| `margin`        | Points, given like `padding`. Defaults to fitting the shadow.   | `--margin`        |
 | `background`    | A color as `"#rrggbb"`                                          | `--background`    |
 | `width`         | The image's width in points, margin included; `0` is automatic  | `--width`         |
 | `height`        | The image's height in points, margin included; `0` is automatic | `--height`        |
@@ -85,13 +85,14 @@ examples render `status.ansi`, the report
     "theme": { "dark": "GitHub Dark High Contrast", "light": "Catppuccin Latte" },
     "window": true,
     "border": { "radius": 8 },
-    "margin": [20, 30],
     "shadow": { "blur": 12, "y": 6, "color": "#00000066" },
     "variants": { "light": { "shadow": { "color": "#0000001f" } } }
 }
 ```
 
-The shadow is drawn inside the image, so it shows only with a margin around the window.
+Ghost Shot sizes the transparent margin to fit the shadow when no `margin` is set.
+An explicit margin, including zero, is used as given.
+If the margin can clip the shadow, the CLI warns on stderr with safe values for `--margin`.
 
 ### A config and its variants
 

@@ -25,7 +25,8 @@ names no terminal theme, and any other unknown key is an error.
 
 ## Consequences
 
-The presets keep freeze's look except for ghost-shot's padding of 20 and the theme's background.
+The presets keep freeze's look with ghost-shot's padding of 20, the theme's background, and an
+automatic margin for the shadow.
 A variant in the config that matches no theme variant is an error, as a misspelled one would
 otherwise be ignored.
 Every image loads its own fonts, since a variant may change the font or its size.

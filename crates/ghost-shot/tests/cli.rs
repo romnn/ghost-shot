@@ -272,15 +272,13 @@ fn applies_presets_under_the_flags() -> eyre::Result<()> {
             "24",
             "--shadow.y",
             "12",
-            "--margin",
-            "50,60,70,60",
             "--font",
             "jetbrains-mono",
         ],
     )?;
     expect_that!(full, eq(&flags));
 
-    // `--window=false` and `--margin 0` undo the preset's.
+    // Flags can turn off the controls and keep the margin at zero.
     let undone = render(
         "full-undone",
         &[
@@ -304,6 +302,8 @@ fn applies_presets_under_the_flags() -> eyre::Result<()> {
             "1",
             "--shadow.y",
             "12",
+            "--margin",
+            "0",
             "--font",
             "jetbrains-mono",
         ],
@@ -1252,6 +1252,115 @@ fn keeps_the_outside_transparent() -> eyre::Result<()> {
         .filter_map(|(x, y)| pixel(&pixels, width, x, y))
         .collect();
     expect_that!(margin, each(eq(&[0, 0, 0, 0])));
+    Ok(())
+}
+
+/// A shadow fits automatically, and a clipped explicit margin warns with a usable replacement.
+#[googletest::test]
+fn fits_shadows_without_an_explicit_margin() -> eyre::Result<()> {
+    let text = b"hello\n";
+    let args = [
+        "-",
+        "--size",
+        "14x2",
+        "--scale",
+        "1.5",
+        "--shadow.blur",
+        "8",
+        "--shadow.x",
+        "-6",
+        "--shadow.y",
+        "3",
+    ];
+    let (output, automatic) = ghost_shot("shadow-automatic", &args, text)?;
+    expect_that!(output.stderr.is_empty(), eq(true));
+    let automatic = automatic.ok_or_eyre("no automatic image")?;
+    let (pixels, width) = decode(&automatic)?;
+    let height = pixels.len() / 4 / width;
+    let edges: Vec<_> = (0..height)
+        .flat_map(|y| (0..width).map(move |x| (x, y)))
+        .filter(|&(x, y)| x == 0 || y == 0 || x + 1 == width || y + 1 == height)
+        .filter_map(|(x, y)| pixel(&pixels, width, x, y))
+        .collect();
+    expect_that!(edges, each(eq(&[0, 0, 0, 0])));
+    let (rgba, _) = pixels.as_chunks::<4>();
+    assert!(rgba.iter().any(|[_, _, _, a]| (1..255).contains(a)));
+
+    let mut explicit = args.to_vec();
+    explicit.extend(["--margin", "0"]);
+    let (output, cropped) = ghost_shot("shadow-cropped", &explicit, text)?;
+    let warning = String::from_utf8(output.stderr)?;
+    let (_, safe) = warning
+        .trim()
+        .split_once("--margin ")
+        .ok_or_eyre("missing safe margin")?;
+    let cropped = cropped.ok_or_eyre("no cropped image")?;
+    let (_, cropped_width) = decode(&cropped)?;
+    expect_that!(cropped_width, lt(width));
+
+    let mut corrected = args.to_vec();
+    corrected.extend(["--margin", safe]);
+    let (output, corrected) = ghost_shot("shadow-corrected", &corrected, text)?;
+    expect_that!(output.stderr.is_empty(), eq(true));
+    expect_that!(corrected, some(eq(&automatic)));
+
+    let path = config("shadow-zero-margin", r#"{ "margin": 0 }"#)?;
+    let mut configured = args.to_vec();
+    configured.extend(["-c", &path]);
+    let (output, configured) = ghost_shot("shadow-configured", &configured, text)?;
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring(format!(
+            "shadow-configured.png: the margin can clip the shadow. it needs at least --margin {safe}"
+        ))
+    );
+    expect_that!(configured, some(eq(&cropped)));
+
+    let (output, svg) = run("shadow-automatic.svg", &args, text)?;
+    expect_that!(output.stderr.is_empty(), eq(true));
+    expect_that!(
+        String::from_utf8(svg.ok_or_eyre("no SVG")?)?,
+        contains_substring(format!(r#"viewBox="0 0 {width} {height}""#))
+    );
+    let (output, svg) = run("shadow-cropped.svg", &explicit, text)?;
+    expect_that!(svg, some(anything()));
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring(format!("--margin {safe}"))
+    );
+    Ok(())
+}
+
+/// A fixed canvas has to fit the window and the shadow, and the warning accounts for both.
+#[googletest::test]
+fn diagnoses_a_canvas_too_small_for_its_shadow() -> eyre::Result<()> {
+    let text = b"hello\n";
+    let args = [
+        "-",
+        "--scale",
+        "1",
+        "--width",
+        "52",
+        "--border.width",
+        "1",
+        "--shadow.blur",
+        "8",
+    ];
+    let (output, automatic) = ghost_shot("shadow-narrow-automatic", &args, text)?;
+    expect_that!(automatic, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("too small to fit the window and its shadow")
+    );
+
+    let mut explicit = args.to_vec();
+    explicit.extend(["--margin", "0"]);
+    let (output, cropped) = ghost_shot("shadow-narrow-cropped", &explicit, text)?;
+    expect_that!(cropped, some(anything()));
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("--margin 25,25,25,25. increase --width")
+    );
     Ok(())
 }
 

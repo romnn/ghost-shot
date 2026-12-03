@@ -57,12 +57,6 @@ pub struct Settings {
 impl Settings {
     /// ghost-shot's defaults, at `scale` pixels per point.
     pub fn new(scale: f32) -> Self {
-        let none = Sides {
-            top: 0.0,
-            right: 0.0,
-            bottom: 0.0,
-            left: 0.0,
-        };
         let padding = Sides {
             top: 20.0,
             right: 20.0,
@@ -72,7 +66,7 @@ impl Settings {
         Self {
             frame: Frame {
                 scale,
-                margin: none,
+                margin: None,
                 padding,
                 controls: false,
                 width: None,
@@ -129,7 +123,7 @@ impl Settings {
         let automatic = |length: &f32| (*length > 0.0).then_some(*length);
         set(&mut frame.controls, *window);
         set(&mut frame.padding, *padding);
-        set(&mut frame.margin, *margin);
+        set(&mut frame.margin, margin.map(Some));
         set(&mut frame.width, width.as_ref().map(automatic));
         set(&mut frame.height, height.as_ref().map(automatic));
         set(&mut frame.border.radius, *border_radius);

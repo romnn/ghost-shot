@@ -246,10 +246,18 @@ mod tests {
             let setup = variant.setup();
             let size = guess(output.body.as_bytes(), &setup)?;
             let bytes = output.bytes();
-            let guessed =
-                crate::render_image(&crate::replay(&bytes, None, &setup)?, variant, &cli)?;
-            let given =
-                crate::render_image(&crate::replay(&bytes, Some(size), &setup)?, variant, &cli)?;
+            let guessed = crate::render_image(
+                &crate::replay(&bytes, None, &setup)?,
+                variant,
+                &variant.output,
+                &cli,
+            )?;
+            let given = crate::render_image(
+                &crate::replay(&bytes, Some(size), &setup)?,
+                variant,
+                &variant.output,
+                &cli,
+            )?;
             eyre::ensure!(
                 guessed == given,
                 "the image differs from the one at {size:?}"

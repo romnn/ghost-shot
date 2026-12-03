@@ -75,8 +75,9 @@ pub struct Cli {
     #[arg(short, long, value_parser = options::parse_rgb)]
     pub background: Option<Rgb>,
 
-    /// Transparent space around the window in points: all sides, `vertical,horizontal`, or
-    /// `top,right,bottom,left`; 0 by default.
+    /// Transparent space around the window in points.
+    /// Accepts all sides, `vertical,horizontal`, or `top,right,bottom,left`.
+    /// The default fits the shadow.
     #[arg(short, long, value_parser = options::parse_sides)]
     pub margin: Option<Sides>,
 
