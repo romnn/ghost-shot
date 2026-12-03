@@ -4,9 +4,9 @@ use tiny_skia::{FillRule, Mask, Pixmap, PremultipliedColorU8, Transform};
 
 use color_eyre::eyre::{self, OptionExt as _};
 
-use super::Rgba;
+use super::{PixelSides, Rgba};
 use crate::MAX_PIXELS;
-use crate::font::float;
+use crate::font::{ceil, float};
 
 /// A drop shadow in pixels.
 pub struct Shadow {
@@ -20,13 +20,49 @@ pub struct Shadow {
 /// The box blurs that approximate a Gaussian.
 const PASSES: usize = 3;
 
+impl Shadow {
+    /// The reach reserved by the SVG blur filter.
+    pub(super) fn svg_reach(&self) -> f32 {
+        3.0 * self.sigma
+    }
+
+    /// The margin that leaves a clear pixel past the shadow on each side it extends to.
+    pub(super) fn margin(&self) -> PixelSides {
+        let boxes = box_sizes(self.sigma);
+        let mut blur = i64::from(u32::try_from(reach(&boxes)).unwrap_or(u32::MAX));
+        if !boxes.is_empty() {
+            // Reserve the same three standard deviations as the SVG filter.
+            blur = blur.max(i64::from(ceil(self.svg_reach())));
+        }
+        let side = |offset: i64| {
+            let extent = blur + offset;
+            if extent > 0 {
+                u32::try_from(extent + 1).unwrap_or(u32::MAX)
+            } else {
+                0
+            }
+        };
+        let (x, y) = (i64::from(self.x), i64::from(self.y));
+        PixelSides {
+            top: side(-y),
+            right: side(x),
+            bottom: side(y),
+            left: side(-x),
+        }
+    }
+}
+
+fn reach(sizes: &[usize]) -> usize {
+    sizes.iter().map(|size| size / 2).sum()
+}
+
 /// Draws the shadow of `window` onto a still empty `pixmap`.
 ///
 /// The shape is blurred on a canvas larger than the image by the blur's reach on every side, so
 /// the part of the shadow inside the image never depends on where the image's edge cuts it.
 pub fn draw(pixmap: &mut Pixmap, window: &tiny_skia::Path, shadow: &Shadow) -> eyre::Result<()> {
     let sizes = box_sizes(shadow.sigma);
-    let reach: usize = sizes.iter().map(|size| size / 2).sum();
+    let reach = reach(&sizes);
     let width = usize::try_from(pixmap.width())?;
     let height = usize::try_from(pixmap.height())?;
     let reach_px = u32::try_from(reach)?;

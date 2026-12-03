@@ -34,7 +34,7 @@ use crate::config::Config;
 use crate::font::{FontOptions, Fonts, Metrics};
 use crate::grid::{Grid, Image, Rgb};
 use crate::options::{Options, Settings};
-use crate::render::Format;
+use crate::render::{Format, ShadowClipping, Sides};
 use crate::scenario::Step;
 use crate::session::Session;
 use crate::terminal::{Colors, Setup, Terminal};
@@ -213,7 +213,7 @@ fn replay_all(output: &[u8], cli: &Cli, variants: &[Variant]) -> eyre::Result<Ve
             let grid = replay(output, cli.size, &variant.setup())?;
             Ok(ImageFile {
                 path: variant.output.clone(),
-                bytes: render_image(&grid, variant, cli)?,
+                bytes: render_image(&grid, variant, &variant.output, cli)?,
             })
         })
         .collect()
@@ -320,7 +320,7 @@ fn execute(
         .into_iter()
         .map(|capture| {
             Ok(ImageFile {
-                bytes: render_image(&capture.grid, capture.variant, cli)?,
+                bytes: render_image(&capture.grid, capture.variant, &capture.output, cli)?,
                 path: capture.output,
             })
         })
@@ -374,13 +374,13 @@ fn plan<'s>(
 }
 
 /// Draws `grid` with `variant`'s options and fonts, as PNG or as SVG for an output named `.svg`.
-fn render_image(grid: &Grid, variant: &Variant, cli: &Cli) -> eyre::Result<Vec<u8>> {
+fn render_image(grid: &Grid, variant: &Variant, output: &Path, cli: &Cli) -> eyre::Result<Vec<u8>> {
     let rendered = render::render(
         grid,
         &variant.fonts,
         variant.metrics,
         &variant.settings.frame,
-        Format::of(&variant.output),
+        Format::of(output),
     )?;
     if !rendered.missing.is_empty() && !cli.allow_missing_glyphs {
         eyre::bail!(
@@ -388,6 +388,38 @@ fn render_image(grid: &Grid, variant: &Variant, cli: &Cli) -> eyre::Result<Vec<u
              blanks with --allow-missing-glyphs",
             rendered.missing
         );
+    }
+    if let Some(ShadowClipping {
+        margin:
+            Sides {
+                top,
+                right,
+                bottom,
+                left,
+            },
+        narrow,
+        short,
+    }) = rendered.shadow_clipping
+    {
+        let resize = match (narrow, short) {
+            (true, true) => ". increase --width and --height to fit the window and shadow",
+            (true, false) => ". increase --width to fit the window and shadow",
+            (false, true) => ". increase --height to fit the window and shadow",
+            (false, false) => "",
+        };
+        let path = output.display();
+        if [top, right, bottom, left]
+            .into_iter()
+            .all(|side| options::length(side).is_ok())
+        {
+            eprintln!(
+                "ghost-shot: warning: {path}: the margin can clip the shadow. it needs at least --margin {top},{right},{bottom},{left}{resize}"
+            );
+        } else {
+            eprintln!(
+                "ghost-shot: warning: {path}: the shadow needs more than the maximum explicit margin. remove the margin from your flags and config or reduce the shadow{resize}"
+            );
+        }
     }
     Ok(rendered.bytes)
 }
@@ -500,7 +532,7 @@ mod tests {
             let expected = Settings {
                 frame: Frame {
                     scale,
-                    margin: last(&sources, |options| options.margin).unwrap_or(default.margin),
+                    margin: last(&sources, |options| options.margin),
                     padding: last(&sources, |options| options.padding).unwrap_or(default.padding),
                     controls: last(&sources, |options| options.window).unwrap_or(default.controls),
                     width: last(&sources, |options| options.width).map_or(default.width, automatic),

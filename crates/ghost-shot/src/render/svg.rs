@@ -40,37 +40,7 @@ pub fn render(
         svg.defs,
         r#"<clipPath id="window"><path d="{outline}"/></clipPath>"#
     );
-    if let Some(shadow) = &layout.shadow {
-        let color = Rgb {
-            r: shadow.color.r,
-            g: shadow.color.g,
-            b: shadow.color.b,
-        };
-        let shape = format!(
-            r#"<path d="{outline}" transform="translate({} {})" fill="{}"{}/>"#,
-            shadow.x,
-            shadow.y,
-            hex(color),
-            opacity("fill-opacity", shadow.color.a),
-        );
-        // A blur too small for the PNG's to change anything leaves the shadow's edge hard there.
-        if shadow::blurs(shadow.sigma) {
-            // The region reaches as far past the image as the blur does, so the part of the shape
-            // beyond the image's edge still blurs into it.
-            let reach = 3.0 * shadow.sigma;
-            write!(
-                svg.defs,
-                r#"<filter id="shadow" filterUnits="userSpaceOnUse" x="{start}" y="{start}" width="{w}" height="{h}"><feGaussianBlur stdDeviation="{sigma}"/></filter>"#,
-                start = num(-reach),
-                w = num(float(width) + 2.0 * reach),
-                h = num(float(height) + 2.0 * reach),
-                sigma = num(shadow.sigma),
-            );
-            write!(svg.body, r#"<g filter="url(#shadow)">{shape}</g>"#);
-        } else {
-            write!(svg.body, "{shape}");
-        }
-    }
+    svg.draw_shadow(layout, &outline);
 
     write!(svg.body, r#"<g clip-path="url(#window)">"#);
     let window_color = if layout.border > 0 {
@@ -135,6 +105,7 @@ pub fn render(
     Ok(Rendered {
         bytes: document.into_bytes(),
         missing,
+        shadow_clipping: layout.shadow_clipping,
     })
 }
 
@@ -354,6 +325,42 @@ impl Surface for Svg {
 }
 
 impl Svg {
+    /// Draws the window's shadow behind its outline.
+    fn draw_shadow(&mut self, layout: &Layout, outline: &str) {
+        let Some(shadow) = &layout.shadow else {
+            return;
+        };
+        let color = Rgb {
+            r: shadow.color.r,
+            g: shadow.color.g,
+            b: shadow.color.b,
+        };
+        let shape = format!(
+            r#"<path d="{outline}" transform="translate({} {})" fill="{}"{}/>"#,
+            shadow.x,
+            shadow.y,
+            hex(color),
+            opacity("fill-opacity", shadow.color.a),
+        );
+        // A blur too small for the PNG's to change anything leaves the shadow's edge hard there.
+        if shadow::blurs(shadow.sigma) {
+            // The region reaches as far past the image as the blur does, so the part of the shape
+            // beyond the image's edge still blurs into it.
+            let reach = shadow.svg_reach();
+            write!(
+                self.defs,
+                r#"<filter id="shadow" filterUnits="userSpaceOnUse" x="{start}" y="{start}" width="{w}" height="{h}"><feGaussianBlur stdDeviation="{sigma}"/></filter>"#,
+                start = num(-reach),
+                w = num(float(layout.width) + 2.0 * reach),
+                h = num(float(layout.height) + 2.0 * reach),
+                sigma = num(shadow.sigma),
+            );
+            write!(self.body, r#"<g filter="url(#shadow)">{shape}</g>"#);
+        } else {
+            write!(self.body, "{shape}");
+        }
+    }
+
     /// Decides how a glyph is drawn, from the source the PNG draws it from, and defines its
     /// outline or color pixels.
     fn define_glyph(

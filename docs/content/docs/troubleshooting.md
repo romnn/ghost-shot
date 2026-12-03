@@ -413,8 +413,8 @@ These come without an error:
   the size it was recorded at.
 - **The image is thousands of pixels wide.** A command without `--size` filled its 1000-column
   terminal. Give `--size`.
-- **The shadow does not show.** The shadow is drawn inside the image. Give a margin, such as
-  `--margin 30`.
+- **The shadow is cut off.** Remove `--margin` or the config's `margin` to fit the shadow
+  automatically. The CLI warns when an explicit margin is too small.
 - **Gray text is hard to read in a light image.** The output uses palette colors that Ghostty's
   themes leave at dark defaults. Set them in a
   [theme file]({{< ref "themes.md#changing-a-built-in-theme" >}}).

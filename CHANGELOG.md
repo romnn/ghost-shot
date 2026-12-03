@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The default margin fits the window's drop shadow. An explicit margin keeps its size and
+  warns when it can clip the shadow.
+
 ## v0.1.1
 
 - A built-in theme of ghost-shot's own, `default`, with a dark variant, GitHub Dark High Contrast,
