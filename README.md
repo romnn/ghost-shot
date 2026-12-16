@@ -25,9 +25,7 @@
     <picture>
         <source
             media="(prefers-color-scheme: light)"
-            srcset="
-                https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/hero-light.png
-            "
+            srcset="https://raw.githubusercontent.com/romnn/ghost-shot/main/docs/screenshots/hero-light.png"
         />
         <img
             width="90%"
