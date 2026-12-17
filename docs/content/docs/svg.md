@@ -9,7 +9,9 @@ weight: 7
 An output whose name ends in `.svg` writes the image as SVG instead of PNG. It holds the same
 layout, at the same size, mostly as vector shapes:
 
-{{< command `ghost-shot status.ansi -o status.svg` >}}
+```bash
+ghost-shot status.ansi -o status.svg
+```
 
 `status.ansi` is the report [Getting started]({{< ref "getting-started.md#2-render-lines-of-text" >}})
 writes.

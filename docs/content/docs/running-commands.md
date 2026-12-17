@@ -49,7 +49,9 @@ ghost-shot -x 'echo $HOME *.png' -o home.png
 
 Shell syntax needs a shell of its own:
 
-{{< command `ghost-shot -x "sh -c 'ls --color=always | head -20'" -o ls.png` >}}
+```bash
+ghost-shot -x "sh -c 'ls --color=always | head -20'" -o ls.png
+```
 
 The command runs in the current directory, or in the one `--cwd` names. It inherits the
 environment `ghost-shot` runs in, with two variables set:
@@ -64,7 +66,9 @@ command's own output is yours to pin: one that prints the time, random data or d
 machine prints something else on the next run. Pin what it reads from the environment, such as the
 time zone and the language, here for the times and month names `ls -l` prints:
 
-{{< command `ghost-shot -x "ls -l" --env TZ=UTC --env LC_ALL=C -o ls.png` >}}
+```bash
+ghost-shot -x "ls -l" --env TZ=UTC --env LC_ALL=C -o ls.png
+```
 
 ## What the command sees
 
@@ -165,7 +169,9 @@ fails the capture, even after it drew what you wanted.
 settling before each image. It is 30 seconds by default, and takes durations such as `500ms`,
 `45s`, `2m` or `1m30s`:
 
-{{< command `ghost-shot -x "./slow-report.sh" --timeout 5m -o report.png` >}}
+```bash
+ghost-shot -x "./slow-report.sh" --timeout 5m -o report.png
+```
 
 Each way of running out of time names what the command did not do, such as end, settle or show a
 text. [Troubleshooting]({{< ref "troubleshooting.md#a-capture-runs-out-of-time" >}}) lists them.
