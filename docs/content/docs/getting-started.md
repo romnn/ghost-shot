@@ -63,7 +63,9 @@ printf '\e[31m✘\e[0m lint   \e[1;33m2 warnings\e[0m\n' >> status.ansi
 
 Render it:
 
-{{< command "ghost-shot status.ansi -o status.png" >}}
+```bash
+ghost-shot status.ansi -o status.png
+```
 
 Output that only writes lines of text needs no size. The screen is as wide as the widest line, here
 19 columns, and has a row per line, here 3. [How the size is
@@ -90,14 +92,18 @@ ghost-shot screen.ansi -o screen.png
 
 Give it the size it was made for:
 
-{{< command "ghost-shot screen.ansi --size 60x10 -o screen.png" >}}
+```bash
+ghost-shot screen.ansi --size 60x10 -o screen.png
+```
 
 ## 4. Capture a command's output
 
 `--execute`, or `-x`, runs a command in a terminal and captures what it writes, here the listing of
 the files made so far:
 
-{{< command `ghost-shot -x "ls -l" -o ls.png` >}}
+```bash
+ghost-shot -x "ls -l" -o ls.png
+```
 
 The command must end within 30 seconds, and its output is then measured as a file's is.
 [Capturing a running command]({{< ref "running-commands.md" >}}) covers what the command sees,
@@ -109,7 +115,9 @@ A program that keeps running, such as a pager or a TUI, needs `--size`. `ghost-s
 screen once it has held still for half a second, and stops the program. Here `less` shows the
 report from step 2 with its colors:
 
-{{< command `ghost-shot -x "less -R status.ansi" --size 40x6 -o less.png` >}}
+```bash
+ghost-shot -x "less -R status.ansi" --size 40x6 -o less.png
+```
 
 To press keys before the screen is taken, or to take several images in one run, write a
 [scenario]({{< ref "scenarios.md" >}}).

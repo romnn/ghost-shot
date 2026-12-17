@@ -11,7 +11,9 @@ one image each. This page describes each step exactly, then walks through an exa
 
 A scenario needs both `--execute` and `--size`:
 
-{{< command `ghost-shot -x "less ARCHITECTURE.md" --size 100x24 --scenario less.scenario -o docs/less.png` >}}
+```bash
+ghost-shot -x "less ARCHITECTURE.md" --size 100x24 --scenario less.scenario -o docs/less.png
+```
 
 ## The file format
 

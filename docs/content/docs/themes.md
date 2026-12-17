@@ -161,7 +161,9 @@ palette = 240=#d0d7de
 
 Use it like a built-in theme, here as the light variant:
 
-{{< command `ghost-shot status.ansi --theme dark="Catppuccin Mocha" --theme light=latte-gray.theme -o status.png` >}}
+```bash
+ghost-shot status.ansi --theme dark="Catppuccin Mocha" --theme light=latte-gray.theme -o status.png
+```
 
 A line the file cannot use fails the run, and the error names the line:
 
