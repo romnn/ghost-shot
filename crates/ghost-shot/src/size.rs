@@ -237,42 +237,6 @@ mod tests {
         })
     }
 
-    /// One output's image drawn without a size, and drawn at the size guessed for its lines.
-    struct Images {
-        size: Size,
-        guessed: Vec<u8>,
-        given: Vec<u8>,
-    }
-
-    /// Renders `output` as the command line does, without a size and with the size the guess
-    /// finds for its lines.
-    fn render_with_and_without_the_guessed_size(output: &Output) -> eyre::Result<Images> {
-        // The built-in fonts lack many characters, and the comparison only needs their cells.
-        let cli = Cli::try_parse_from(["ghost-shot", "-", "--allow-missing-glyphs"])?;
-        fuzz::with_default_variant(|variant| {
-            let setup = variant.setup();
-            let size = guess(output.body.as_bytes(), &setup)?;
-            let bytes = output.bytes();
-            let guessed = crate::render_image(
-                &crate::replay(&bytes, None, &setup)?,
-                variant,
-                &variant.output,
-                &cli,
-            )?;
-            let given = crate::render_image(
-                &crate::replay(&bytes, Some(size), &setup)?,
-                variant,
-                &variant.output,
-                &cli,
-            )?;
-            Ok(Images {
-                size,
-                guessed,
-                given,
-            })
-        })
-    }
-
     proptest! {
         // Each case draws two images, so fewer cases keep the tests fast.
         #![proptest_config(ProptestConfig::with_cases(32))]
@@ -280,8 +244,33 @@ mod tests {
         /// Without a size, lines of text render byte for byte as with the size guessed for them.
         #[test]
         fn renders_lines_as_at_the_guessed_size(output in output()) {
-            let Images { size, guessed, given } = render_with_and_without_the_guessed_size(&output)
-                .map_err(|err| TestCaseError::fail(format!("{err:#}")))?;
+            // Renders `output` as the command line does, without a size and with the size the
+            // guess finds for its lines.
+            let render = || -> eyre::Result<_> {
+                // The built-in fonts lack many characters, and the comparison only needs their
+                // cells.
+                let cli = Cli::try_parse_from(["ghost-shot", "-", "--allow-missing-glyphs"])?;
+                fuzz::with_default_variant(|variant| {
+                    let setup = variant.setup();
+                    let size = guess(output.body.as_bytes(), &setup)?;
+                    let bytes = output.bytes();
+                    let guessed = crate::render_image(
+                        &crate::replay(&bytes, None, &setup)?,
+                        variant,
+                        &variant.output,
+                        &cli,
+                    )?;
+                    let given = crate::render_image(
+                        &crate::replay(&bytes, Some(size), &setup)?,
+                        variant,
+                        &variant.output,
+                        &cli,
+                    )?;
+                    Ok((size, guessed, given))
+                })
+            };
+            let (size, guessed, given) =
+                render().map_err(|err| TestCaseError::fail(format!("{err:#}")))?;
             prop_assert!(guessed == given, "the image differs from the one at {size:?}");
         }
     }

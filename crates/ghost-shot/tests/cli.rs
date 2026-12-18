@@ -864,17 +864,15 @@ fn svg_matches_png(name: &str, args: &[&str], png: &[u8]) -> eyre::Result<()> {
         .unwrap_or_default();
     // Anti-aliasing averages well under a level over the whole image.
     let pixels = expected_pixels.len();
-    let review = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-svg.png"));
-    if worst > MAX_TILE_DIFFERENCE || total >= pixels {
+    if let Err(failure) = verify_that!((worst, total), (le(MAX_TILE_DIFFERENCE), lt(pixels))) {
+        let review = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-svg.png"));
         drawn.save_png(&review)?;
+        eyre::bail!(
+            "{name}: the SVG, drawn in {}, differs from the PNG by the first on average over its \
+             worst tile, and by the second over {pixels} pixels: {failure}",
+            review.display()
+        );
     }
-    assert_that!(
-        (worst, total),
-        (le(MAX_TILE_DIFFERENCE), lt(pixels)),
-        "{name}: the SVG, drawn in {}, differs from the PNG by the first on average over its \
-         worst tile, and by the second over {pixels} pixels",
-        review.display()
-    );
     Ok(())
 }
 
