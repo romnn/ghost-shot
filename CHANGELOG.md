@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- PNG images, and the PNG images an SVG embeds, are two to five times smaller, with the same
+  pixels.
+
 ## v0.1.2
 
 - The default margin fits the window's drop shadow. An explicit margin keeps its size and
