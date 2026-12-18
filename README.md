@@ -10,6 +10,11 @@
 </p>
 
 <p align="center">
+    <a href="https://github.com/romnn/ghost-shot/actions/workflows/build.yaml"
+        ><img
+            alt="build status"
+            src="https://img.shields.io/github/actions/workflow/status/romnn/ghost-shot/build.yaml?branch=main&label=build"
+    /></a>
     <a href="https://github.com/romnn/ghost-shot/actions/workflows/test.yaml"
         ><img
             alt="test status"

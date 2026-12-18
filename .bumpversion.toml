@@ -4,11 +4,14 @@ commit = true
 tag = true
 pre_commit_hooks = [
   # Refresh workspace package versions without updating dependencies.
-  "cargo metadata --offline --format-version 1 >/dev/null"
+  "cargo metadata --offline --format-version 1 >/dev/null",
+  # The fuzz targets are a workspace of their own that depends on ghost-shot by path.
+  "cargo metadata --offline --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null",
 ]
 additional_files = [
   "CHANGELOG.md",
-  "Cargo.lock"
+  "Cargo.lock",
+  "fuzz/Cargo.lock",
 ]
 
 [[tool.bumpversion.files]]

@@ -5,6 +5,8 @@
 
 # goreleaser output
 goreleaser-dist/
+.intentionally-empty-file.o
+*_compiler_family.o
 
 # The documentation site Hugo builds.
 /docs/public/
