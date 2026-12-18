@@ -188,6 +188,8 @@ impl Pty {
     /// can wait on the processes still attached to it.
     fn close(&mut self) {
         if let Some(master) = self.master.take() {
+            // Dropping the terminal's side is what closes it, and the only work of this thread.
+            // ast-grep-ignore: no-explicit-drop
             std::thread::spawn(move || drop(master));
         }
     }

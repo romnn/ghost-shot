@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- PNG images are compressed better, with the same pixels: the golden screenshots in the tests
+  are two to five times smaller.
+
 ## v0.1.2
 
 - The default margin fits the window's drop shadow. An explicit margin keeps its size and

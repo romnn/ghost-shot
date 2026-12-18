@@ -198,9 +198,9 @@ fn string(chars: &mut impl Iterator<Item = char>) -> eyre::Result<Vec<u8>> {
                     Some('x') => {
                         let digits: String = chars.take(2).collect();
                         u8::from_str_radix(&digits, 16)
-                            .map_err(|_| eyre::eyre!("\\x takes two hex digits, not {digits:?}"))?
+                            .map_err(|_| eyre::eyre!(r"\x takes two hex digits, not {digits:?}"))?
                     }
-                    other => eyre::bail!("\\{} is not an escape", other.unwrap_or(' ')),
+                    other => eyre::bail!(r"\{} is not an escape", other.unwrap_or(' ')),
                 };
                 bytes.push(byte);
             }
@@ -212,7 +212,7 @@ fn string(chars: &mut impl Iterator<Item = char>) -> eyre::Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use googletest::prelude::*;
-    use indoc::indoc;
+    use indoc::{formatdoc, indoc};
     use proptest::collection::vec;
     use proptest::prelude::{
         Just, Strategy, TestCaseError, any, prop_assert, prop_assert_eq, prop_oneof, proptest,
@@ -272,10 +272,10 @@ mod tests {
                 "line 2: pause is not a scenario command",
             ),
             ("key dwon", "dwon is not a key"),
-            ("type \"open", "no closing quote"),
+            (r#"type "open"#, "no closing quote"),
             ("sleep 5", "expected a duration"),
             ("shot ../x", "is not letters, digits"),
-            ("send \"\\xZZ\"", "two hex digits"),
+            (r#"send "\xZZ""#, "two hex digits"),
         ] {
             let error = parse(text).err().map(|err| format!("{err:#}"));
             expect_that!(error, some(contains_substring(message)), "{text}");
@@ -287,16 +287,16 @@ mod tests {
         let escaped: String = text
             .chars()
             .map(|ch| match ch {
-                '\x1b' => "\\e".to_owned(),
-                '\r' => "\\r".to_owned(),
-                '\n' => "\\n".to_owned(),
-                '\t' => "\\t".to_owned(),
-                '"' | '\\' => format!("\\{ch}"),
-                _ if ch.is_ascii_control() => format!("\\x{:02x}", u32::from(ch)),
+                '\x1b' => r"\e".to_owned(),
+                '\r' => r"\r".to_owned(),
+                '\n' => r"\n".to_owned(),
+                '\t' => r"\t".to_owned(),
+                '"' | '\\' => format!(r"\{ch}"),
+                _ if ch.is_ascii_control() => format!(r"\x{:02x}", u32::from(ch)),
                 _ => ch.to_string(),
             })
             .collect();
-        format!("\"{escaped}\"")
+        format!(r#""{escaped}""#)
     }
 
     /// `bytes` in double quotes, every byte that is not printable ASCII as `\xNN`.
@@ -304,12 +304,12 @@ mod tests {
         let escaped: String = bytes
             .iter()
             .map(|&byte| match byte {
-                b'"' | b'\\' => format!("\\{}", char::from(byte)),
+                b'"' | b'\\' => format!(r"\{}", char::from(byte)),
                 _ if byte == b' ' || byte.is_ascii_graphic() => char::from(byte).to_string(),
-                _ => format!("\\x{byte:02X}"),
+                _ => format!(r"\x{byte:02X}"),
             })
             .collect();
-        format!("\"{escaped}\"")
+        format!(r#""{escaped}""#)
     }
 
     /// The line of a scenario that gives `step`.
@@ -381,9 +381,12 @@ mod tests {
                 let line = write(step);
                 let line = match decoration {
                     0 => line,
-                    1 => format!("{line}  # a \"comment\""),
+                    1 => format!(r#"{line}  # a "comment""#),
                     2 => format!(" \t{line}"),
-                    _ => format!("# {line}\n\n{line}"),
+                    _ => formatdoc! {"
+                        # {line}
+
+                        {line}"},
                 };
                 text.push_str(&line);
                 text.push('\n');
@@ -402,7 +405,7 @@ mod tests {
         fn names_the_line_of_any_error(
             text in prop_oneof![
                 any::<String>(),
-                "((wait|type|send|key|settle|sleep|shot|#)? ?[a-z0-9+\"\\\\ ]{0,10}\n){0,5}",
+                r#"((wait|type|send|key|settle|sleep|shot|#)? ?[a-z0-9+"\\ ]{0,10}\n){0,5}"#,
             ],
         ) {
             let first = (1..)

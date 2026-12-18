@@ -311,6 +311,8 @@ fn execute(
     // Input after the last shot, such as a key that quits, is meant to be acted on; otherwise
     // the command is stopped right away.
     if matches!(steps.last(), Some(Step::Shot(_))) {
+        // Dropping the session stops the command, which must happen before the images are drawn.
+        // ast-grep-ignore: no-explicit-drop
         drop(session);
     } else {
         session.wind_down()?;

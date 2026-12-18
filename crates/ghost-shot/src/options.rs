@@ -400,7 +400,7 @@ pub mod strategy {
         prop_oneof![
             prop::sample::select(vec!["geist-mono", "JetBrains Mono", "ibm-plex-mono"])
                 .prop_map(|family| Typeface::Family(family.to_owned())),
-            prop::collection::vec("[a-z]{1,6}\\.ttf", 1..=4)
+            prop::collection::vec(r"[a-z]{1,6}\.ttf", 1..=4)
                 .prop_map(|files| Typeface::Files(files.into_iter().map(PathBuf::from).collect())),
         ]
     }
