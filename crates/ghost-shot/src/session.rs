@@ -34,24 +34,12 @@ struct Transcript {
 }
 
 /// The command did not do what a step waited for before the timeout.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
+#[error("the command did not {what} within the {}s timeout", .timeout.as_secs_f32())]
 struct Timeout {
     what: String,
     timeout: Duration,
 }
-
-impl std::fmt::Display for Timeout {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self { what, timeout } = self;
-        write!(
-            formatter,
-            "the command did not {what} within the {}s timeout",
-            timeout.as_secs_f32()
-        )
-    }
-}
-
-impl std::error::Error for Timeout {}
 
 /// A running command and the terminal it writes to.
 pub struct Session {

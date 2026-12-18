@@ -237,9 +237,16 @@ mod tests {
         })
     }
 
+    /// One output's image drawn without a size, and drawn at the size guessed for its lines.
+    struct Images {
+        size: Size,
+        guessed: Vec<u8>,
+        given: Vec<u8>,
+    }
+
     /// Renders `output` as the command line does, without a size and with the size the guess
     /// finds for its lines.
-    fn renders_as_with_the_guessed_size(output: &Output) -> eyre::Result<()> {
+    fn render_with_and_without_the_guessed_size(output: &Output) -> eyre::Result<Images> {
         // The built-in fonts lack many characters, and the comparison only needs their cells.
         let cli = Cli::try_parse_from(["ghost-shot", "-", "--allow-missing-glyphs"])?;
         fuzz::with_default_variant(|variant| {
@@ -258,11 +265,11 @@ mod tests {
                 &variant.output,
                 &cli,
             )?;
-            eyre::ensure!(
-                guessed == given,
-                "the image differs from the one at {size:?}"
-            );
-            Ok(())
+            Ok(Images {
+                size,
+                guessed,
+                given,
+            })
         })
     }
 
@@ -273,8 +280,9 @@ mod tests {
         /// Without a size, lines of text render byte for byte as with the size guessed for them.
         #[test]
         fn renders_lines_as_at_the_guessed_size(output in output()) {
-            renders_as_with_the_guessed_size(&output)
+            let Images { size, guessed, given } = render_with_and_without_the_guessed_size(&output)
                 .map_err(|err| TestCaseError::fail(format!("{err:#}")))?;
+            prop_assert!(guessed == given, "the image differs from the one at {size:?}");
         }
     }
 

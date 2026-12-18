@@ -55,19 +55,23 @@ pub(crate) fn with_default_variant<T>(f: impl FnOnce(&Variant) -> T) -> T {
     VARIANT.with(f)
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "the defaults and the built-in fonts load on every run, and a fuzz target has no \
-              error to return"
-)]
 fn default_variant() -> Variant {
+    #[expect(
+        clippy::expect_used,
+        reason = "the default command line always parses, and a fuzz target has no error to return"
+    )]
     let cli = Cli::try_parse_from(["ghost-shot", "-"]).expect("parse the default command line");
     let shot = Shot {
         variant: None,
         theme: theme::DEFAULT,
         output: PathBuf::new(),
     };
-    crate::variant(&cli, &Config::default(), &shot).expect("load the built-in fonts")
+    #[expect(
+        clippy::expect_used,
+        reason = "the built-in fonts load on every run, and a fuzz target has no error to return"
+    )]
+    let variant = crate::variant(&cli, &Config::default(), &shot).expect("load the built-in fonts");
+    variant
 }
 
 /// Replays `output` on a small screen, checks the screen, and draws it as PNG and as SVG.
@@ -244,33 +248,40 @@ struct Replayed {
 }
 
 impl Replayed {
-    #[expect(
-        clippy::expect_used,
-        reason = "a terminal of at most twice `MAX_CELLS` columns and rows reads any output, and \
-                  a fuzz target has no error to return"
-    )]
     fn new(text: &str, size: Size) -> Self {
+        #[expect(
+            clippy::expect_used,
+            reason = "a terminal of at most twice `MAX_CELLS` columns and rows always opens, and a \
+                      fuzz target has no error to return"
+        )]
         let mut terminal = Terminal::recorded(size, &SETUP).expect("create a terminal");
         terminal.write(text.as_bytes());
-        Self {
-            grid: terminal.grid().expect("read the screen"),
-            cursor: terminal.cursor().expect("read the cursor"),
-        }
+        #[expect(
+            clippy::expect_used,
+            reason = "a terminal reads back its screen after any output, and a fuzz target has no \
+                      error to return"
+        )]
+        let (grid, cursor) = (
+            terminal.grid().expect("read the screen"),
+            terminal.cursor().expect("read the cursor"),
+        );
+        Self { grid, cursor }
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "an empty screen of one cell always reads"
-)]
 fn blank() -> Cell {
-    Replayed::new("", Size { cols: 1, rows: 1 })
+    #[expect(
+        clippy::expect_used,
+        reason = "an empty screen of one cell always reads"
+    )]
+    let cell = Replayed::new("", Size { cols: 1, rows: 1 })
         .grid
         .rows
         .into_iter()
         .flatten()
         .next()
-        .expect("a screen of one cell has a cell")
+        .expect("a screen of one cell has a cell");
+    cell
 }
 
 /// Parses a config's text.

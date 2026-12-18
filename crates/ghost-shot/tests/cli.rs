@@ -442,7 +442,7 @@ fn reads_freeze_configs() -> eyre::Result<()> {
         (
             "path-variant",
             r#"{ "theme": { "dark": "Catppuccin Mocha", "light/preview": "Catppuccin Latte" } }"#,
-            "\"light/preview\" is not letters, digits",
+            r#""light/preview" is not letters, digits"#,
         ),
         (
             "twice",
@@ -597,7 +597,7 @@ fn captures_a_commands_screen() -> eyre::Result<()> {
 #[googletest::test]
 fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
     // Asks for the cursor position in a loop without ever reading the answers.
-    let deaf = "sh -c 'stty raw -echo; while :; do printf \"\\033[6n\"; done'";
+    let deaf = r#"sh -c 'stty raw -echo; while :; do printf "\033[6n"; done'"#;
     let cases: [(&str, &[&str], &str); 5] = [
         (
             "deaf",
@@ -708,7 +708,7 @@ fn keeps_steps_to_the_timeout() -> eyre::Result<()> {
             shot keys
         "},
     )?;
-    let burst = "sh -c 'head -c 4000000 /dev/zero | tr \"\\0\" a; sleep 5'";
+    let burst = r#"sh -c 'head -c 4000000 /dev/zero | tr "\0" a; sleep 5'"#;
     let keys = keys.to_str().ok_or_eyre("path")?;
     let started = std::time::Instant::now();
     let args = [
@@ -863,17 +863,18 @@ fn svg_matches_png(name: &str, args: &[&str], png: &[u8]) -> eyre::Result<()> {
         .max()
         .unwrap_or_default();
     // Anti-aliasing averages well under a level over the whole image.
-    let mean_over_one = total >= expected_pixels.len();
-    if worst > MAX_TILE_DIFFERENCE || mean_over_one {
-        let review = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-svg.png"));
+    let pixels = expected_pixels.len();
+    let review = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}-svg.png"));
+    if worst > MAX_TILE_DIFFERENCE || total >= pixels {
         drawn.save_png(&review)?;
-        eyre::bail!(
-            "{name}: the SVG, drawn in {}, differs from the PNG by {worst} on average over a \
-             tile, and by {total} over {} pixels",
-            review.display(),
-            expected_pixels.len()
-        );
     }
+    assert_that!(
+        (worst, total),
+        (le(MAX_TILE_DIFFERENCE), lt(pixels)),
+        "{name}: the SVG, drawn in {}, differs from the PNG by the first on average over its \
+         worst tile, and by the second over {pixels} pixels",
+        review.display()
+    );
     Ok(())
 }
 

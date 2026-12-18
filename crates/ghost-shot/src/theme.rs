@@ -373,7 +373,7 @@ mod tests {
         fn names_the_line_of_any_error(
             text in prop_oneof![
                 any::<String>(),
-                "((palette|foreground|background|cursor-color|#)? ?=? ?[0-9a-zA-Z#=:/ ]{0,10}\n){0,5}",
+                r"((palette|foreground|background|cursor-color|#)? ?=? ?[0-9a-zA-Z#=:/ ]{0,10}\n){0,5}",
             ],
         ) {
             let first = (1..)

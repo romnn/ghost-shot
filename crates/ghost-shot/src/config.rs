@@ -339,6 +339,7 @@ fn color<T>(
 
 #[cfg(test)]
 mod tests {
+    use indoc::formatdoc;
     use proptest::collection::vec;
     use proptest::prelude::*;
     use serde_json::{Map, Value, json};
@@ -557,7 +558,9 @@ mod tests {
                 let cut = cut.index(text.len());
                 text.get(..cut).unwrap_or_default().to_owned()
             } else {
-                format!("{text}\n,")
+                formatdoc! {"
+                    {text}
+                    ,"}
             };
             let err = parse(&text, "test")
                 .err()

@@ -293,23 +293,21 @@ fn png(grid: &Grid, fonts: &Fonts, metrics: Metrics, layout: &Layout) -> eyre::R
     if let Some(shadow) = &layout.shadow {
         shadow::draw(&mut pixmap, &outline, shadow)?;
     }
-    let contents = draw_window(grid, fonts, metrics, layout)?;
-
-    // The window's outline cuts its corners once, so an edge pixel is as opaque as it is covered.
-    pixmap.draw_pixmap(
-        i32::try_from(layout.window.x)?,
-        i32::try_from(layout.window.y)?,
-        contents.pixmap.as_ref(),
-        &PixmapPaint::default(),
-        Transform::identity(),
-        Some(&mask(layout.width, layout.height, &outline)?),
-    );
-    // The window's pixels are no longer needed while the PNG encoder copies the image.
-    let Contents {
-        pixmap: window_pixels,
-        missing,
-    } = contents;
-    drop(window_pixels);
+    // The window's own pixels are freed before the PNG encoder copies the image.
+    let missing = {
+        let contents = draw_window(grid, fonts, metrics, layout)?;
+        // The window's outline cuts its corners once, so an edge pixel is as opaque as it is
+        // covered.
+        pixmap.draw_pixmap(
+            i32::try_from(layout.window.x)?,
+            i32::try_from(layout.window.y)?,
+            contents.pixmap.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            Some(&mask(layout.width, layout.height, &outline)?),
+        );
+        contents.missing
+    };
 
     Ok(Rendered {
         bytes: pixmap.encode_png()?,
