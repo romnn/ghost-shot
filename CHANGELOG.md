@@ -2,8 +2,8 @@
 
 ## Unreleased
 
-- PNG images, and the PNG images an SVG embeds, are two to five times smaller, with the same
-  pixels.
+- PNG images are compressed better, with the same pixels: the golden screenshots in the tests
+  are two to five times smaller.
 
 ## v0.1.2
 
