@@ -5,8 +5,9 @@ tag = true
 pre_commit_hooks = [
   # Refresh workspace package versions without updating dependencies.
   "cargo metadata --offline --format-version 1 >/dev/null",
-  # The fuzz targets are a workspace of their own that depends on ghost-shot by path.
-  "cargo metadata --offline --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null",
+  # The fuzz targets are a workspace of their own that depends on ghost-shot by path. Their own
+  # dependencies may never have been fetched on the releasing machine, so this one may go online.
+  "cargo metadata --format-version 1 --manifest-path fuzz/Cargo.toml >/dev/null",
 ]
 additional_files = [
   "CHANGELOG.md",
