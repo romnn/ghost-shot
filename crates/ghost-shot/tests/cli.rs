@@ -812,7 +812,11 @@ fn svg_matches_png(name: &str, args: &[&str], png: &[u8]) -> eyre::Result<()> {
         "{name}: a second run wrote a different SVG"
     );
 
-    let tree = resvg::usvg::Tree::from_data(&svg, &resvg::usvg::Options::default())?;
+    let tree = resvg::usvg::Tree::from_data(
+        &svg,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    )?;
     let size = tree.size().to_int_size();
     let mut drawn = resvg::tiny_skia::Pixmap::new(size.width(), size.height())
         .ok_or_eyre("the SVG has no pixels")?;
