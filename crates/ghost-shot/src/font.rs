@@ -16,6 +16,7 @@ use swash::text::cluster::{CharCluster, Parser, Status, Token};
 use swash::text::{Codepoint, Script};
 use swash::zeno::{Bounds, Command, Format, PathData as _};
 use swash::{FontRef, GlyphId};
+use unicode_properties::{EmojiStatus, UnicodeEmoji as _};
 
 /// A family built into the binary: its names, the first being the one `--font` lists, and its
 /// regular, bold, italic and bold-italic faces.
@@ -364,7 +365,9 @@ impl<'a> Typesetter<'a> {
     /// when no face has a glyph for each of its characters.
     ///
     /// The cluster takes the first face that maps all of it, in its own form or a canonically
-    /// equivalent one: the styled face, the regular face, then the fallbacks.
+    /// equivalent one, and draws it in color for an emoji and in the text's color for anything
+    /// else: the styled face, the regular face, then the fallbacks.
+    /// Where no face draws it that way, it takes the first that maps it.
     pub fn shape(&mut self, text: &str, style: Style, span: u32) -> Option<Vec<PlacedGlyph>> {
         // Marks and joiners take the script of the character they attach to.
         let script = text
@@ -372,7 +375,12 @@ impl<'a> Typesetter<'a> {
             .map(Codepoint::script)
             .find(|script| !matches!(script, Script::Common | Script::Inherited | Script::Unknown))
             .unwrap_or(Script::Latin);
-        let tokens = text.char_indices().map(|(offset, ch)| Token {
+        // A variation selector picks a form of the character before it and draws nothing itself, so
+        // no font has to have it.
+        let chars = text
+            .char_indices()
+            .filter(|&(_, ch)| !matches!(ch, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}'));
+        let tokens = chars.map(|(offset, ch)| Token {
             ch,
             offset: u32::try_from(offset).unwrap_or(u32::MAX),
             len: u8::try_from(ch.len_utf8()).unwrap_or(u8::MAX),
@@ -386,17 +394,58 @@ impl<'a> Typesetter<'a> {
             clusters.push(cluster);
         }
 
+        let emoji = is_emoji(text);
         let styled = usize::from(style.bold) | usize::from(style.italic) << 1;
-        let mut candidates = [styled, 0].into_iter().chain(4..self.fonts.faces.len());
-        let (index, face, clusters) = candidates.find_map(|index| {
-            let face = self.fonts.faces.get(index)?;
-            let charmap = face.font().charmap();
-            let mut mapped = clusters.clone();
-            mapped
-                .iter_mut()
-                .all(|cluster| cluster.map(|ch| charmap.map(ch)) == Status::Complete)
-                .then_some((index, face, mapped))
-        })?;
+        let regular = (styled != 0).then_some(0);
+        let mut first = None;
+        for index in [styled]
+            .into_iter()
+            .chain(regular)
+            .chain(4..self.fonts.faces.len())
+        {
+            let Some(glyphs) = self.shape_with(index, clusters.clone(), script, span) else {
+                continue;
+            };
+            if glyphs.iter().any(|&placed| self.in_color(placed)) == emoji {
+                return Some(glyphs);
+            }
+            first.get_or_insert(glyphs);
+        }
+        first
+    }
+
+    /// Whether the font has a glyph in colors of its own.
+    fn in_color(&mut self, placed: PlacedGlyph) -> bool {
+        let Some(face) = self.fonts.faces.get(placed.face) else {
+            return false;
+        };
+        let mut scaler = self
+            .scale
+            .builder(face.font())
+            .size(self.fonts.size)
+            .build();
+        scaler.has_color_outlines() && scaler.scale_color_outline(placed.id).is_some()
+            || scaler.has_color_bitmaps()
+                && color_bitmap_pixels(face, self.fonts.size, placed.id).is_some()
+    }
+
+    /// Shapes clusters with one face, centered in `span` pixels, or returns `None` when the face
+    /// lacks a glyph for one of their characters.
+    fn shape_with(
+        &mut self,
+        index: usize,
+        mut clusters: Vec<CharCluster>,
+        script: Script,
+        span: u32,
+    ) -> Option<Vec<PlacedGlyph>> {
+        let face = self.fonts.faces.get(index)?;
+        let charmap = face.font().charmap();
+        let mapped = clusters
+            .iter_mut()
+            .all(|cluster| cluster.map(|ch| charmap.map(ch)) == Status::Complete);
+        if !mapped {
+            return None;
+        }
         let mut shaper = self
             .shape
             .builder(face.font())
@@ -523,6 +572,22 @@ impl<'a> Typesetter<'a> {
             },
         }))
     }
+}
+
+/// Whether a cell's text is meant as an emoji rather than as text: as its variation selector says,
+/// or else when Unicode presents one of its characters as an emoji by default.
+fn is_emoji(text: &str) -> bool {
+    text.contains('\u{fe0f}')
+        || !text.contains('\u{fe0e}')
+            && text.chars().any(|ch| {
+                matches!(
+                    ch.emoji_status(),
+                    EmojiStatus::EmojiPresentation
+                        | EmojiStatus::EmojiPresentationAndModifierBase
+                        | EmojiStatus::EmojiPresentationAndEmojiComponent
+                        | EmojiStatus::EmojiPresentationAndModifierAndEmojiComponent
+                )
+            })
 }
 
 /// Rasterizes a glyph from `source`, whose raster takes `pixels`.

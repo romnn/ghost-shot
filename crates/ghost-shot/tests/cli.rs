@@ -1017,6 +1017,23 @@ fn unicode() -> eyre::Result<()> {
     golden("unicode", &["unicode.ansi"])
 }
 
+/// With a color font, emoji are drawn in color and text symbols in the text's color,
+/// and a sequence of characters that is one emoji takes the two cells of one.
+#[googletest::test]
+fn draws_emoji() -> eyre::Result<()> {
+    golden(
+        "emoji",
+        &[
+            "emoji.ansi",
+            // Has `❤`, which only the selector makes an emoji, and lacks `✔`.
+            "--font",
+            "source-code-pro",
+            "--font.fallback",
+            "../fonts/emoji.ttf",
+        ],
+    )
+}
+
 /// Kitty images placed directly, sent as PNG and compressed RGB, below text, below backgrounds
 /// and through Unicode placeholders.
 #[test]
@@ -1079,7 +1096,7 @@ fn guesses_the_size_lines_need() -> eyre::Result<()> {
             "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x07\n",
             "4x1",
         ),
-        ("blank", "\n", "1x1"),
+        ("blank", "\n", "2x1"),
     ] {
         // No built-in font has CJK glyphs; the comparison only needs their cells.
         let guess = ["-", "--allow-missing-glyphs"];
@@ -1155,10 +1172,12 @@ fn needs_the_size_of_output_that_moves_the_cursor() -> eyre::Result<()> {
 /// the built-in fonts have `ἆ` but not its decomposition.
 #[googletest::test]
 fn shapes_canonically_equivalent_clusters() -> eyre::Result<()> {
+    let (_, composed) = ghost_shot("composed", &["-"], "\u{1f06}\n".as_bytes())?;
+    expect_that!(composed, some(anything()));
     let (output, image) = ghost_shot("decomposed", &["-"], "\u{3b1}\u{313}\u{342}\n".as_bytes())?;
     expect_that!(
         image,
-        some(anything()),
+        eq(&composed),
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );

@@ -125,6 +125,8 @@ impl Terminal {
         // A screenshot shows only the screen, so nothing scrolled off it needs keeping; a limit
         // of no bytes turns scrollback off, while one of no lines still keeps a page.
         inner.set_scrollback_max_bytes(Some(0))?;
+        // Ghostty's app groups the characters of an emoji sequence into one cell by default.
+        inner.set_default_mode(Mode::GRAPHEME_CLUSTER, true)?;
         let palette = inner.default_color_palette()?;
         let mut terminal = Self {
             inner,
