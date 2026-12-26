@@ -598,7 +598,7 @@ fn captures_a_commands_screen() -> eyre::Result<()> {
 fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
     // Asks for the cursor position in a loop without ever reading the answers.
     let deaf = r#"sh -c 'stty raw -echo; while :; do printf "\033[6n"; done'"#;
-    let cases: [(&str, &[&str], &str); 5] = [
+    let cases: [(&str, &[&str], &str); 8] = [
         (
             "deaf",
             &["-x", deaf, "--size", "20x2", "--timeout", "5s"],
@@ -606,8 +606,47 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
         ),
         (
             "failed",
-            &["-x", "sh -c 'echo fatal; exit 9'"],
-            "the command failed",
+            &["-x", "sh -c 'echo; echo fatal: no such thing; exit 9'"],
+            indoc! {"
+                the command failed, Exited with code 9; its screen showed:
+                fatal: no such thing
+            "},
+        ),
+        (
+            "failed-late",
+            &["-x", "sh -c 'seq 100000; echo fatal; exit 9'"],
+            indoc! {"
+                100000
+                fatal
+            "},
+        ),
+        (
+            // Crashed within a synchronized update.
+            "failed-held",
+            &[
+                "-x",
+                r"sh -c 'printf \\033[?2026hfatal; exit 9'",
+                "--size",
+                "20x2",
+            ],
+            indoc! {"
+                its screen showed:
+                fatal
+            "},
+        ),
+        (
+            // The background process keeps the terminal open after the command failed.
+            "failed-in-front",
+            &[
+                "-x",
+                r#"sh -c 'trap "" HUP; sleep 12 & echo fatal; exit 9'"#,
+                "--size",
+                "20x2",
+            ],
+            indoc! {"
+                the command failed, Exited with code 9; its screen showed:
+                fatal
+            "},
         ),
         ("flood", &["-x", "yes", "--timeout", "1s"], "the command"),
         (
@@ -632,6 +671,42 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
         );
         expect_that!(started.elapsed().as_secs(), lt(10), "{name}");
     }
+    Ok(())
+}
+
+/// A command that leaves the terminal is captured only once it exited, and not if it failed. On
+/// macOS, the terminal's output does not end before that.
+#[cfg(target_os = "linux")]
+#[googletest::test]
+fn waits_for_a_command_that_left_the_terminal() -> eyre::Result<()> {
+    let command = "sh -c 'echo fatal; exec <&- >&- 2>&-; sleep 1; exit 9'";
+    let (output, image) = ghost_shot("left", &["-x", command, "--size", "20x2"], b"")?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("the command failed, Exited with code 9")
+    );
+    Ok(())
+}
+
+/// The screen in the error of a `wait` is the one it looked at, without what an unfinished
+/// synchronized update holds back.
+#[cfg(unix)]
+#[googletest::test]
+fn shows_the_screen_a_wait_looked_at() -> eyre::Result<()> {
+    let scenario = Path::new(env!("CARGO_TARGET_TMPDIR")).join("held-wait.txt");
+    std::fs::write(&scenario, "wait \"Ready\"\n")?;
+    let command = r#"sh -c 'printf Starting; sleep 0.2; printf "\033[?2026h\rReady"; sleep 9'"#;
+    let args = ["-x", command, "--size", "20x2", "--timeout", "1s"];
+    let scenario = ["--scenario", scenario.to_str().ok_or_eyre("path")?];
+    let (output, _) = ghost_shot("held-wait", &[&args[..], &scenario].concat(), b"")?;
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring(indoc! {r#"
+            the command did not show "Ready" within the 1s timeout; its screen showed:
+            Starting
+        "#})
+    );
     Ok(())
 }
 
@@ -689,6 +764,29 @@ fn settles_on_frames_a_viewer_sees() -> eyre::Result<()> {
     let command = format!("bash {}", script.display());
     let image = render("held", &["-x", &command, "--size", "10x1"])?;
     let (_, expected) = ghost_shot("held-file", &["-", "--size", "10x1"], b"final")?;
+    expect_that!(expected, some(eq(&image)));
+    Ok(())
+}
+
+/// A program that draws the same frame again and again in synchronized updates has settled.
+#[cfg(unix)]
+#[googletest::test]
+fn settles_while_the_same_frame_is_drawn_again() -> eyre::Result<()> {
+    let script = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tick.sh");
+    std::fs::write(
+        &script,
+        indoc! {r"
+            while :; do
+                printf '\033[?2026h'; sleep 0.01
+                printf '\033[Hready'; sleep 0.01
+                printf '\033[?2026l'; sleep 0.1
+            done
+        "},
+    )?;
+    let command = format!("bash {}", script.display());
+    let args = ["-x", &command, "--size", "10x1", "--timeout", "10s"];
+    let image = render("tick", &args)?;
+    let (_, expected) = ghost_shot("tick-file", &["-", "--size", "10x1"], b"ready")?;
     expect_that!(expected, some(eq(&image)));
     Ok(())
 }

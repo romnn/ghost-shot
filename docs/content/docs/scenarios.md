@@ -212,5 +212,5 @@ Build a scenario up one step at a time:
 
 When a step fails, a lower `--timeout`, such as `--timeout 5s`, makes it fail sooner while you
 work on it. A `wait` that never matches usually looks for text that wraps or is spaced differently
-on screen. To see the screen it waited on, end a copy of the scenario with a `shot` in place of the
-`wait`: a shot before a step that fails is never written.
+on screen; the error ends with the text of the screen it waited on. A shot before a step that fails
+is never written.

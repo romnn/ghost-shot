@@ -6,7 +6,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use color_eyre::eyre::{self, WrapErr as _};
-use libghostty_vt::key::{self, Mods};
+use libghostty_vt::key::{self, Mods, OptionAsAlt};
 use libghostty_vt::kitty::graphics::ImageFormat;
 use libghostty_vt::mode::Mode;
 use libghostty_vt::render::{
@@ -189,17 +189,18 @@ impl Terminal {
             .set_mods(mods);
         if let Some(text) = text {
             event.set_unshifted_codepoint(text.to_ascii_lowercase());
-            if !key.ctrl && !key.alt {
-                let typed = if key.shift {
-                    text.to_ascii_uppercase()
-                } else {
-                    text
-                };
-                event.set_utf8(Some(typed.to_string()));
-            }
+            // The encoder works from the typed text whatever modifiers are held.
+            let typed = if key.shift {
+                text.to_ascii_uppercase()
+            } else {
+                text
+            };
+            event.set_utf8(Some(typed.to_string()));
         }
         let mut encoder = key::Encoder::new()?;
         encoder.set_options_from_terminal(&self.inner);
+        // On macOS, the encoder would take Alt for the Option key, which types other characters.
+        encoder.set_macos_option_as_alt(OptionAsAlt::True);
         let mut bytes = Vec::new();
         encoder.encode_to_vec(&event, &mut bytes)?;
         Ok(bytes)
@@ -234,6 +235,13 @@ impl Terminal {
     /// Whether the output changed the terminal's size, as DECCOLM switches to 132 columns.
     pub fn resized(&self) -> eyre::Result<bool> {
         Ok(self.inner.cols()? != self.size.cols || self.inner.rows()? != self.size.rows)
+    }
+
+    /// The cells of the visible screen, without its images.
+    pub fn rows(&self) -> eyre::Result<Vec<Vec<Cell>>> {
+        let mut state = RenderState::new()?;
+        let snapshot = state.update(&self.inner)?;
+        rows(&snapshot, &snapshot.colors()?)
     }
 
     /// Reads the visible screen, with every color resolved through the terminal's palette.
@@ -641,6 +649,14 @@ mod tests {
         expect_that!(terminal.encode_key(&shifted)?, eq(b"H"));
         expect_that!(terminal.encode_key(&press("c", true))?, eq(b"\x03"));
         expect_that!(terminal.encode_key(&press("enter", false))?, eq(b"\r"));
+        expect_that!(terminal.encode_key(&press("C", true))?, eq(b"\x1b[99;6u"));
+        expect_that!(terminal.encode_key(&press("[", true))?, eq(b"\x1b[91;5u"));
+        let alt = |name| KeyPress {
+            alt: true,
+            ..press(name, false)
+        };
+        expect_that!(terminal.encode_key(&alt("h"))?, eq(b"\x1bh"));
+        expect_that!(terminal.encode_key(&alt("H"))?, eq(b"\x1bH"));
 
         // A running program's line feed keeps the column, unlike recorded output's.
         terminal.write(b"abc\nZ\x1b[6n");

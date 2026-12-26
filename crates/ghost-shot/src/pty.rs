@@ -151,15 +151,7 @@ impl Pty {
         match self.output.recv_timeout(timeout) {
             Ok(Ok(bytes)) => Ok(Output::Bytes(bytes)),
             Ok(Err(err)) => Err(err).wrap_err("failed to read the command's output"),
-            Err(RecvTimeoutError::Timeout) => {
-                // Windows' pseudo-console keeps its output open after the command exits, until
-                // it is closed, which hands over what is left and ends it. Elsewhere closing the
-                // terminal's side would drop the unread output, which ends by itself.
-                if cfg!(windows) && self.exit_status()?.is_some() {
-                    self.close();
-                }
-                Ok(Output::Nothing)
-            }
+            Err(RecvTimeoutError::Timeout) => Ok(Output::Nothing),
             Err(RecvTimeoutError::Disconnected) => Ok(Output::End),
         }
     }
@@ -179,9 +171,17 @@ impl Pty {
 
     /// How the command exited, once it has.
     pub fn exit_status(&mut self) -> eyre::Result<Option<ExitStatus>> {
-        self.child
+        let status = self
+            .child
             .try_wait()
-            .wrap_err("failed to check on the command")
+            .wrap_err("failed to check on the command")?;
+        // Windows' pseudo-console keeps its output open after the command exits, until it is
+        // closed, which hands over what is left and ends it. Elsewhere closing the terminal's side
+        // would drop the unread output, which ends by itself.
+        if cfg!(windows) && status.is_some() {
+            self.close();
+        }
+        Ok(status)
     }
 
     /// Closes the terminal's side on a thread of its own, since closing Windows' pseudo-console
