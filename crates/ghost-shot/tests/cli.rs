@@ -598,7 +598,7 @@ fn captures_a_commands_screen() -> eyre::Result<()> {
 fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
     // Asks for the cursor position in a loop without ever reading the answers.
     let deaf = r#"sh -c 'stty raw -echo; while :; do printf "\033[6n"; done'"#;
-    let cases: [(&str, &[&str], &str); 9] = [
+    let cases: [(&str, &[&str], &str); 8] = [
         (
             "deaf",
             &["-x", deaf, "--size", "20x2", "--timeout", "5s"],
@@ -633,17 +633,6 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
                 its screen showed:
                 fatal
             "},
-        ),
-        (
-            // Leaves the terminal before it fails.
-            "failed-away",
-            &[
-                "-x",
-                "sh -c 'echo fatal; exec <&- >&- 2>&-; sleep 1; exit 9'",
-                "--size",
-                "20x2",
-            ],
-            "the command failed, Exited with code 9",
         ),
         (
             // The background process keeps the terminal open after the command failed.
@@ -682,6 +671,21 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
         );
         expect_that!(started.elapsed().as_secs(), lt(10), "{name}");
     }
+    Ok(())
+}
+
+/// A command that leaves the terminal is captured only once it exited, and not if it failed. On
+/// macOS, the terminal's output does not end before that.
+#[cfg(target_os = "linux")]
+#[googletest::test]
+fn waits_for_a_command_that_left_the_terminal() -> eyre::Result<()> {
+    let command = "sh -c 'echo fatal; exec <&- >&- 2>&-; sleep 1; exit 9'";
+    let (output, image) = ghost_shot("left", &["-x", command, "--size", "20x2"], b"")?;
+    expect_that!(image, none());
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring("the command failed, Exited with code 9")
+    );
     Ok(())
 }
 
