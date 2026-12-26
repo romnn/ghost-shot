@@ -31,7 +31,8 @@ The README's [SVG](https://github.com/romnn/ghost-shot#svg) section shows the sh
 - **Text** from an outline font: each character is drawn as its glyph's outline, defined once and
   reused wherever the character appears. The SVG needs no fonts installed to look right, but its
   text cannot be selected, copied or searched.
-- **Line art:** box drawing, blocks, braille and powerline triangles are shapes, defined once each.
+- **Line art:** box drawing, blocks, braille and powerline separators are shapes, which join across
+  cells at any size.
 - **The window:** its background, border, corners, controls and cell backgrounds.
 - **The shadow:** an SVG blur filter, which the viewer draws.
 
@@ -46,8 +47,9 @@ These parts stay pixels, embedded as PNG inside the SVG, and blur when zoomed pa
 An SVG is drawn by its viewer, a browser for a web page or a README, so the pixels on screen are the
 viewer's own:
 
-- **Edges** of glyphs and shapes are anti-aliased by the viewer and can differ slightly from the
-  PNG's and between browsers.
+- **Edges** of glyphs and lines are anti-aliased by the viewer and can differ slightly from the
+  PNG's and between browsers. Cell backgrounds and blocks are not, so that no seam shows between them;
+  the thinnest blocks, such as `▏`, can vanish below half size.
 - **The shadow's blur** is the viewer's, so its softness can differ slightly from the PNG's.
 - **Scaled images** are resampled with the viewer's filter, so the edges of a kitty image drawn
   larger or smaller than its pixels can differ from the PNG's.
