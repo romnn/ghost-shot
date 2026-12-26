@@ -27,6 +27,10 @@ const POLL: Duration = Duration::from_millis(50);
 /// quits it, before it is stopped.
 const GRACE: Duration = Duration::from_secs(1);
 
+/// How long the output of a failed command must pause to be over where another process keeps the
+/// terminal open, so that it does not end.
+const LAST_OUTPUT: Duration = Duration::from_millis(100);
+
 /// Everything a command wrote, up to a limit.
 struct Transcript {
     bytes: Vec<u8>,
@@ -60,7 +64,8 @@ pub struct Session {
     shown_at: Instant,
     held: bool,
     ended: bool,
-    exit: Option<ExitStatus>,
+    /// Whether the command exited, successfully, since [`Session::turn`] fails otherwise.
+    exited: bool,
     /// When the next turn ends at the latest, for a condition waiting for a time.
     wake: Instant,
 }
@@ -100,7 +105,7 @@ impl Session {
             shown_at: Instant::now(),
             held: false,
             ended: false,
-            exit: None,
+            exited: false,
             wake: Instant::now() + POLL,
         })
     }
@@ -112,7 +117,7 @@ impl Session {
     /// Returns an error when the command does not end before the timeout, fails, or writes more
     /// than the transcript's limit.
     pub fn finish(mut self) -> eyre::Result<Vec<u8>> {
-        self.drive_until("end", |session| Ok(session.exited()?.then_some(())))
+        self.drive_until("end", |session| Ok(session.over().then_some(())))
             .map_err(|err| {
                 // Only a command still running at the timeout wants --size.
                 if err.is::<Timeout>() {
@@ -144,7 +149,7 @@ impl Session {
                 {
                     return Ok(Some(()));
                 }
-                if session.exited()? {
+                if session.over() {
                     eyre::bail!(
                         "the command ended before the screen showed {text:?}{}",
                         session.screen()?
@@ -209,7 +214,7 @@ impl Session {
     pub fn wind_down(mut self) -> eyre::Result<()> {
         let until = (Instant::now() + GRACE).min(self.deadline);
         self.drive_until("stop", |session| {
-            if session.exited()? {
+            if session.over() {
                 return Ok(Some(()));
             }
             Ok((Instant::now() >= until).then_some(()))
@@ -228,12 +233,7 @@ impl Session {
                 return Ok(value);
             }
             if Instant::now() >= self.deadline {
-                return Err(Timeout {
-                    what: what.to_owned(),
-                    after: self.timeout,
-                    screen: self.screen()?,
-                }
-                .into());
+                return Err(self.timed_out(what)?);
             }
             // A condition that waits for a time sets the turn to end then.
             let wake = std::mem::replace(&mut self.wake, Instant::now() + POLL);
@@ -245,15 +245,22 @@ impl Session {
     fn drain(&mut self) -> eyre::Result<()> {
         loop {
             if Instant::now() >= self.deadline {
-                eyre::bail!(
-                    "the command did not take its keys within the {}s timeout",
-                    self.timeout.as_secs_f32()
-                );
+                return Err(self.timed_out("take its keys")?);
             }
             if !self.turn(Duration::ZERO)? {
                 return Ok(());
             }
         }
+    }
+
+    /// The error for what the command did not do in time.
+    fn timed_out(&self, what: &str) -> eyre::Result<eyre::Report> {
+        Ok(Timeout {
+            what: what.to_owned(),
+            after: self.timeout,
+            screen: self.screen()?,
+        }
+        .into())
     }
 
     /// Waits until the frame has shown something and held still for [`SETTLE`] with no
@@ -264,65 +271,85 @@ impl Session {
         let start = Instant::now();
         self.drive_until("settle", |session| {
             if session.ended {
-                if session.held {
-                    eyre::bail!("the command ended within a synchronized update it never drew");
+                if !session.exited {
+                    return Ok(None);
                 }
-                return Ok(session.exited()?.then_some(()));
+                if session.held {
+                    eyre::bail!(
+                        "the command ended within a synchronized update it never drew{}",
+                        session.screen()?
+                    );
+                }
+                return Ok(Some(()));
             }
             let still = session.shown_at.max(start).elapsed() >= SETTLE;
             Ok((still && !session.held && !blank(&session.frame)).then_some(()))
         })
     }
 
-    /// Whether the command's output ended and it was reaped, failing when it exited
-    /// unsuccessfully.
-    fn exited(&self) -> eyre::Result<bool> {
-        match &self.exit {
-            Some(status) if !status.success() => {
-                eyre::bail!("the command failed, {status}{}", self.screen()?)
-            }
-            Some(_) => Ok(self.ended),
-            None => Ok(false),
-        }
+    /// Whether the command's output ended and it was reaped.
+    fn over(&self) -> bool {
+        self.ended && self.exited
     }
 
-    /// The text on the command's screen, to end an error message with, or nothing for a screen
-    /// without text.
+    /// The text a viewer sees, to end an error message with.
     fn screen(&self) -> eyre::Result<String> {
-        let grid = self.terminal.grid()?;
-        let mut screen = String::new();
-        for row in &grid.rows {
-            let line = line(row);
-            if !line.trim().is_empty() {
-                screen.push('\n');
-                screen.push_str(line.trim_end());
-            }
+        if self.transcript.is_some() {
+            Ok(quote(&self.terminal.rows()?))
+        } else {
+            Ok(quote(&self.frame.rows))
         }
-        if !screen.is_empty() {
-            screen.insert_str(0, "; its screen showed:");
-        }
-        Ok(screen)
     }
 
-    /// Reads one chunk of output, waiting up to `wait` for it, feeds it to the terminal, answers
-    /// its queries and updates the frame; returns whether a chunk came.
+    /// Reads one chunk of output, waiting up to `wait` for it, and takes it in; returns whether a
+    /// chunk came.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the command failed.
     fn turn(&mut self, wait: Duration) -> eyre::Result<bool> {
-        if self.exit.is_none() {
-            self.exit = self.pty.exit_status()?;
+        if !self.exited
+            && let Some(status) = self.pty.exit_status()?
+        {
+            if !status.success() {
+                return Err(self.failure(&status)?);
+            }
+            self.exited = true;
         }
-        let bytes = match self.pty.read((Instant::now() + wait).min(self.deadline))? {
-            Output::Bytes(bytes) => bytes,
+        match self.pty.read((Instant::now() + wait).min(self.deadline))? {
+            Output::Bytes(bytes) => {
+                self.take(&bytes)?;
+                Ok(true)
+            }
             Output::End => {
                 self.ended = true;
                 // The output is over, so only the command's exit is left to wait for.
-                if self.exit.is_none() {
+                if !self.exited {
                     std::thread::sleep(wait.min(Duration::from_millis(5)));
                 }
-                return Ok(false);
+                Ok(false)
             }
-            Output::Nothing => return Ok(false),
-        };
-        self.terminal.write(&bytes);
+            Output::Nothing => Ok(false),
+        }
+    }
+
+    /// The error for a command that exited with `status`, once its last output was read.
+    fn failure(&mut self, status: &ExitStatus) -> eyre::Result<eyre::Report> {
+        while Instant::now() < self.deadline
+            && let Output::Bytes(bytes) = self
+                .pty
+                .read((Instant::now() + LAST_OUTPUT).min(self.deadline))?
+        {
+            self.terminal.write(&bytes);
+        }
+        // Nothing ends a synchronized update that the command left open, so what it wrote counts.
+        let screen = quote(&self.terminal.rows()?);
+        Ok(eyre::eyre!("the command failed, {status}{screen}"))
+    }
+
+    /// Feeds output to the terminal, answers its queries and updates the frame.
+    fn take(&mut self, bytes: &[u8]) -> eyre::Result<()> {
+        self.terminal.write(bytes);
         let replies = self.terminal.take_replies();
         if !replies.is_empty() {
             self.pty.write(replies)?;
@@ -333,11 +360,11 @@ impl Session {
             );
         }
         if let Some(Transcript { bytes: kept, limit }) = &mut self.transcript {
-            kept.extend_from_slice(&bytes);
+            kept.extend_from_slice(bytes);
             if kept.len() > *limit {
                 eyre::bail!("the command wrote more than {limit} bytes");
             }
-            return Ok(true);
+            return Ok(());
         }
         // A synchronized update shows nothing until it ends, when what it drew shows at once.
         if self.terminal.held()? {
@@ -350,8 +377,25 @@ impl Session {
             }
             self.held = false;
         }
-        Ok(true)
+        Ok(())
     }
+}
+
+/// The text of a screen to end an error message with, without its blank rows, or nothing for one
+/// without text.
+fn quote(rows: &[Vec<Cell>]) -> String {
+    let mut quoted = String::new();
+    for row in rows {
+        let line = line(row);
+        if !line.trim().is_empty() {
+            quoted.push('\n');
+            quoted.push_str(line.trim_end());
+        }
+    }
+    if !quoted.is_empty() {
+        quoted.insert_str(0, "; its screen showed:");
+    }
+    quoted
 }
 
 /// The text a row of the screen shows, with a space for each empty cell.

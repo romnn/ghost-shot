@@ -237,6 +237,13 @@ impl Terminal {
         Ok(self.inner.cols()? != self.size.cols || self.inner.rows()? != self.size.rows)
     }
 
+    /// The cells of the visible screen, without its images.
+    pub fn rows(&self) -> eyre::Result<Vec<Vec<Cell>>> {
+        let mut state = RenderState::new()?;
+        let snapshot = state.update(&self.inner)?;
+        rows(&snapshot, &snapshot.colors()?)
+    }
+
     /// Reads the visible screen, with every color resolved through the terminal's palette.
     pub fn grid(&self) -> eyre::Result<Grid> {
         let mut state = RenderState::new()?;

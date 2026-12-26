@@ -128,15 +128,17 @@ fn escape(text: &str) -> Option<(Kind, usize)> {
 
 /// Recognizes what follows `ESC [`: the parameters and what ends the sequence.
 fn control_sequence(sequence: &str) -> Option<(Kind, usize)> {
-    let rest = sequence.trim_start_matches(|ch| matches!(ch, '0'..='?'));
-    let params = sequence.strip_suffix(rest)?;
+    let end = sequence.find(|ch| !matches!(ch, '0'..='?'))?;
+    let (params, rest) = sequence.split_at(end);
     let (kind, end) = match (params, rest.get(..1)?) {
         ("" | "0", "K") => (Kind::Erase, "K"),
         (_, "m") if !params.contains(['<', '=', '>', '?']) => (Kind::Other, "m"),
-        // Questions about the device, the status, the cursor, the color scheme and the version.
+        // Questions about the device, the status, the cursor, the color scheme, the version and
+        // the keyboard mode.
         ("" | "0" | ">" | ">0" | "=" | "=0", "c") => (Kind::Other, "c"),
         ("5" | "6" | "?6" | "?996", "n") => (Kind::Other, "n"),
         (">" | ">0", "q") => (Kind::Other, "q"),
+        ("?", "u") => (Kind::Other, "u"),
         // Whether a mode is set.
         (_, "$") if rest.starts_with("$p") => (Kind::Other, "$p"),
         _ => return None,
@@ -153,10 +155,12 @@ fn system_command(command: &str) -> Option<usize> {
         [0x1b, b'\\', ..] => 2,
         _ => return None,
     };
-    let fields: Vec<&str> = body.split(';').collect();
+    let mut fields = body.splitn(3, ';');
     let harmless = matches!(
-        fields.as_slice(),
-        ["8", _, _, ..] | ["10" | "11" | "12", "?"] | ["4", _, "?"]
+        (fields.next(), fields.next(), fields.next()),
+        (Some("8"), Some(_), Some(_))
+            | (Some("10" | "11" | "12"), Some("?"), None)
+            | (Some("4"), Some(_), Some("?"))
     );
     harmless.then_some(body.len() + end)
 }
@@ -178,7 +182,7 @@ mod tests {
 
     /// Other pieces of line-oriented output: wide characters, bells, styles, a link's end, the
     /// ASCII character set and questions to the terminal.
-    const PIECES: [&str; 23] = [
+    const PIECES: [&str; 24] = [
         "漢",
         "😀",
         "e\u{301}",
@@ -198,6 +202,7 @@ mod tests {
         "\x1b[6n",
         "\x1b[?996n",
         "\x1b[>q",
+        "\x1b[?u",
         "\x1b[?2026$p",
         "\x1b]11;?\x1b\\",
         "\x1b]10;?\x07",

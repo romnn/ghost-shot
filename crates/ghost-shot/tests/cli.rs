@@ -598,7 +598,7 @@ fn captures_a_commands_screen() -> eyre::Result<()> {
 fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
     // Asks for the cursor position in a loop without ever reading the answers.
     let deaf = r#"sh -c 'stty raw -echo; while :; do printf "\033[6n"; done'"#;
-    let cases: [(&str, &[&str], &str); 5] = [
+    let cases: [(&str, &[&str], &str); 9] = [
         (
             "deaf",
             &["-x", deaf, "--size", "20x2", "--timeout", "5s"],
@@ -610,6 +610,53 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
             indoc! {"
                 the command failed, Exited with code 9; its screen showed:
                 fatal: no such thing
+            "},
+        ),
+        (
+            "failed-late",
+            &["-x", "sh -c 'seq 100000; echo fatal; exit 9'"],
+            indoc! {"
+                100000
+                fatal
+            "},
+        ),
+        (
+            // Crashed within a synchronized update.
+            "failed-held",
+            &[
+                "-x",
+                r"sh -c 'printf \\033[?2026hfatal; exit 9'",
+                "--size",
+                "20x2",
+            ],
+            indoc! {"
+                its screen showed:
+                fatal
+            "},
+        ),
+        (
+            // Leaves the terminal before it fails.
+            "failed-away",
+            &[
+                "-x",
+                "sh -c 'echo fatal; exec <&- >&- 2>&-; sleep 1; exit 9'",
+                "--size",
+                "20x2",
+            ],
+            "the command failed, Exited with code 9",
+        ),
+        (
+            // The background process keeps the terminal open after the command failed.
+            "failed-in-front",
+            &[
+                "-x",
+                r#"sh -c 'trap "" HUP; sleep 12 & echo fatal; exit 9'"#,
+                "--size",
+                "20x2",
+            ],
+            indoc! {"
+                the command failed, Exited with code 9; its screen showed:
+                fatal
             "},
         ),
         ("flood", &["-x", "yes", "--timeout", "1s"], "the command"),
@@ -635,6 +682,27 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
         );
         expect_that!(started.elapsed().as_secs(), lt(10), "{name}");
     }
+    Ok(())
+}
+
+/// The screen in the error of a `wait` is the one it looked at, without what an unfinished
+/// synchronized update holds back.
+#[cfg(unix)]
+#[googletest::test]
+fn shows_the_screen_a_wait_looked_at() -> eyre::Result<()> {
+    let scenario = Path::new(env!("CARGO_TARGET_TMPDIR")).join("held-wait.txt");
+    std::fs::write(&scenario, "wait \"Ready\"\n")?;
+    let command = r#"sh -c 'printf Starting; sleep 0.2; printf "\033[?2026h\rReady"; sleep 9'"#;
+    let args = ["-x", command, "--size", "20x2", "--timeout", "1s"];
+    let scenario = ["--scenario", scenario.to_str().ok_or_eyre("path")?];
+    let (output, _) = ghost_shot("held-wait", &[&args[..], &scenario].concat(), b"")?;
+    expect_that!(
+        String::from_utf8(output.stderr)?,
+        contains_substring(indoc! {r#"
+            the command did not show "Ready" within the 1s timeout; its screen showed:
+            Starting
+        "#})
+    );
     Ok(())
 }
 
