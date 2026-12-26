@@ -1,8 +1,8 @@
 //! Guesses the terminal size line-oriented output needs, so a file renders without `--size`.
 //!
 //! Only lines of text qualify: printable characters, tabs, carriage returns, backspaces and bells,
-//! colors and styles (SGR), links (OSC 8), and erasing to the end of the line in the default
-//! background (EL).
+//! colors and styles (SGR), links (OSC 8), erasing to the end of the line in the default
+//! background (EL), selecting the ASCII characters, and questions to the terminal.
 //! Such output needs no particular size, only enough columns that the right margin never takes
 //! part, and the guess is that many.
 //! Everything else, such as cursor motion, screen modes or images, looks right only at the size it
@@ -28,7 +28,7 @@ enum Kind {
     Backspace,
     /// Erasing from the cursor to the end of the line.
     Erase,
-    /// A carriage return, bell, style or link, which reach no column.
+    /// A carriage return, bell, style, link, question or character set, which reach no column.
     Other,
 }
 
@@ -113,32 +113,52 @@ fn recognize(text: &str) -> Option<(Kind, usize)> {
     Some((kind, first.len_utf8()))
 }
 
-/// Recognizes an escape sequence: SGR, EL to the end of the line, or an OSC 8 link.
+/// Recognizes an escape sequence: SGR, EL to the end of the line, an OSC 8 link, the ASCII
+/// character set, or a question the terminal answers.
 fn escape(text: &str) -> Option<(Kind, usize)> {
     if let Some(sequence) = text.strip_prefix("\x1b[") {
-        // Digits, `;` and `:` as parameters, then the final byte.
-        let params = sequence
-            .bytes()
-            .take_while(|byte| matches!(byte, b'0'..=b';'))
-            .count();
-        let len = 2 + params + 1;
-        return match (sequence.get(..params)?, sequence.as_bytes().get(params)?) {
-            (_, b'm') => Some((Kind::Other, len)),
-            ("" | "0", b'K') => Some((Kind::Erase, len)),
-            _ => None,
-        };
+        return control_sequence(sequence).map(|(kind, len)| (kind, 2 + len));
     }
-    // A link: `ESC ] 8 ; params ; URI` and BEL or ST, `ESC \`, with nothing but text between.
-    let link = text.strip_prefix("\x1b]8;")?;
-    let fields = link.split(|ch: char| ch.is_control()).next()?;
-    let end = match link.get(fields.len()..)?.as_bytes() {
+    if let Some(command) = text.strip_prefix("\x1b]") {
+        return system_command(command).map(|len| (Kind::Other, 2 + len));
+    }
+    // `tput sgr0` selects the ASCII characters before it resets the style.
+    text.starts_with("\x1b(B").then_some((Kind::Other, 3))
+}
+
+/// Recognizes what follows `ESC [`: the parameters and what ends the sequence.
+fn control_sequence(sequence: &str) -> Option<(Kind, usize)> {
+    let rest = sequence.trim_start_matches(|ch| matches!(ch, '0'..='?'));
+    let params = sequence.strip_suffix(rest)?;
+    let (kind, end) = match (params, rest.get(..1)?) {
+        ("" | "0", "K") => (Kind::Erase, "K"),
+        (_, "m") if !params.contains(['<', '=', '>', '?']) => (Kind::Other, "m"),
+        // Questions about the device, the status, the cursor, the color scheme and the version.
+        ("" | "0" | ">" | ">0" | "=" | "=0", "c") => (Kind::Other, "c"),
+        ("5" | "6" | "?6" | "?996", "n") => (Kind::Other, "n"),
+        (">" | ">0", "q") => (Kind::Other, "q"),
+        // Whether a mode is set.
+        (_, "$") if rest.starts_with("$p") => (Kind::Other, "$p"),
+        _ => return None,
+    };
+    Some((kind, params.len() + end.len()))
+}
+
+/// Recognizes what follows `ESC ]` and returns its length, for a link, `8 ; params ; URI`, or a
+/// question about a color, which has a `?` in the color's place. BEL or ST, `ESC \`, ends it.
+fn system_command(command: &str) -> Option<usize> {
+    let body = command.split(|ch: char| ch.is_control()).next()?;
+    let end = match command.get(body.len()..)?.as_bytes() {
         [0x07, ..] => 1,
         [0x1b, b'\\', ..] => 2,
         _ => return None,
     };
-    fields
-        .contains(';')
-        .then_some((Kind::Other, 4 + fields.len() + end))
+    let fields: Vec<&str> = body.split(';').collect();
+    let harmless = matches!(
+        fields.as_slice(),
+        ["8", _, _, ..] | ["10" | "11" | "12", "?"] | ["4", _, "?"]
+    );
+    harmless.then_some(body.len() + end)
 }
 
 #[cfg(test)]
@@ -156,8 +176,9 @@ mod tests {
     /// returns, backspaces, combining marks, and an erase in the default background.
     const MOVES: [&str; 5] = ["\t", "\r", "\x08", "\u{301}", "\x1b[49m\x1b[K"];
 
-    /// Other pieces of line-oriented output: wide characters, bells, styles and a link's end.
-    const PIECES: [&str; 13] = [
+    /// Other pieces of line-oriented output: wide characters, bells, styles, a link's end, the
+    /// ASCII character set and questions to the terminal.
+    const PIECES: [&str; 23] = [
         "漢",
         "😀",
         "e\u{301}",
@@ -171,12 +192,22 @@ mod tests {
         "\x1b[7m",
         "\x1b[2;3;9m",
         "\x1b]8;;\x07",
+        "\x1b(B",
+        "\x1b[c",
+        "\x1b[>0c",
+        "\x1b[6n",
+        "\x1b[?996n",
+        "\x1b[>q",
+        "\x1b[?2026$p",
+        "\x1b]11;?\x1b\\",
+        "\x1b]10;?\x07",
+        "\x1b]4;12;?\x07",
     ];
 
     /// Output that does more than write lines, which only looks right at the size it was
     /// recorded at: cursor motion, modes, erasing more than the rest of the line or in a color,
     /// images, titles and other controls.
-    const REFUSED: [&str; 18] = [
+    const REFUSED: [&str; 22] = [
         "\x1b[2A",
         "\x1b[5;5H",
         "\x1b[3G",
@@ -195,6 +226,10 @@ mod tests {
         "\x0e",
         "\u{85}",
         "\x1b[10;20r",
+        "\x1b[>4;2m",
+        "\x1b[2 q",
+        "\x1b(0",
+        "\x1b]11;#ffffff\x07",
     ];
 
     /// Recorded output: lines of text, and the line end after the last one, if any.

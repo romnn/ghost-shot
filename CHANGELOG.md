@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- An error from a running command ends with the text on its screen, so the message of a command
+  that failed, or the screen a `wait` looked at, is there to read.
+- `gh`, `bat` and scripts that use `tput sgr0` are captured without `--size`: questions to the
+  terminal and selecting the ASCII characters no longer count as more than lines of text.
+- A program that draws the same frame again in synchronized updates settles, where the capture
+  could run into the timeout.
+- `key ctrl+C`, `key ctrl+[` and other keys with Ctrl reach the program, and `key alt+H` arrives with
+  its Shift. On macOS, `alt+` keys are sent as Alt.
 - PNG images are compressed better, with the same pixels: the golden screenshots in the tests
   are two to five times smaller.
 

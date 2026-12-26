@@ -606,8 +606,11 @@ fn refuses_commands_that_go_wrong() -> eyre::Result<()> {
         ),
         (
             "failed",
-            &["-x", "sh -c 'echo fatal; exit 9'"],
-            "the command failed",
+            &["-x", "sh -c 'echo; echo fatal: no such thing; exit 9'"],
+            indoc! {"
+                the command failed, Exited with code 9; its screen showed:
+                fatal: no such thing
+            "},
         ),
         ("flood", &["-x", "yes", "--timeout", "1s"], "the command"),
         (
@@ -689,6 +692,29 @@ fn settles_on_frames_a_viewer_sees() -> eyre::Result<()> {
     let command = format!("bash {}", script.display());
     let image = render("held", &["-x", &command, "--size", "10x1"])?;
     let (_, expected) = ghost_shot("held-file", &["-", "--size", "10x1"], b"final")?;
+    expect_that!(expected, some(eq(&image)));
+    Ok(())
+}
+
+/// A program that draws the same frame again and again in synchronized updates has settled.
+#[cfg(unix)]
+#[googletest::test]
+fn settles_while_the_same_frame_is_drawn_again() -> eyre::Result<()> {
+    let script = Path::new(env!("CARGO_TARGET_TMPDIR")).join("tick.sh");
+    std::fs::write(
+        &script,
+        indoc! {r"
+            while :; do
+                printf '\033[?2026h'; sleep 0.01
+                printf '\033[Hready'; sleep 0.01
+                printf '\033[?2026l'; sleep 0.1
+            done
+        "},
+    )?;
+    let command = format!("bash {}", script.display());
+    let args = ["-x", &command, "--size", "10x1", "--timeout", "10s"];
+    let image = render("tick", &args)?;
+    let (_, expected) = ghost_shot("tick-file", &["-", "--size", "10x1"], b"ready")?;
     expect_that!(expected, some(eq(&image)));
     Ok(())
 }

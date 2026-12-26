@@ -58,15 +58,14 @@ kinds of screen never do:
 ### The command did not show a text
 
 ```text
-ghost-shot: the command did not show "Services" within the 30s timeout
+ghost-shot: the command did not show "Services" within the 30s timeout; its screen showed:
+Starting up
+Service  Ready
 ```
 
-A scenario's `wait` never found the text on one row of the screen. The text may be spelled or spaced
-differently on screen, wrap across two rows, or be cut off by a narrower `--size`.
-
-To see the screen the `wait` looked at, copy the scenario and end the copy with a `shot` where the
-`wait` was. A `shot` before the failing `wait` writes nothing, because the images are written only
-once the whole scenario has succeeded.
+A scenario's `wait` never found the text on one row of the screen, whose text at the timeout follows
+the message, without its blank rows. The text may be spelled or spaced differently on screen, wrap
+across two rows, or be cut off by a narrower `--size`.
 
 ### Sleeping would pass the timeout
 
@@ -81,11 +80,12 @@ A scenario's `sleep` is longer than the time left. Shorten it, or raise `--timeo
 ### The command failed
 
 ```text
-ghost-shot: the command failed, Exited with code 1
+ghost-shot: the command failed, Exited with code 2; its screen showed:
+ls: cannot access '/no-such-directory': No such file or directory
 ```
 
-The command exited with an error. `ghost-shot` takes no image of a failed command, even one that
-printed what you wanted first.
+The command exited with an error, and the text on its screen follows the message. `ghost-shot` takes
+no image of a failed command, even one that printed what you wanted first.
 
 Some commands report a finding with a status of their own. `diff` exits with 1 when the files
 differ and with 2 when it fails, such as on a missing file. Accept only the status you expect in a
@@ -103,9 +103,9 @@ ghost-shot -x "sh -c 'diff --color=always -u old.txt new.txt; [ \$? -le 1 ]'" -o
 ghost-shot: the command ended before the screen showed "Services"
 ```
 
-The command exited successfully while a `wait` still looked for its text. Check that the command
-runs as you expect, with its directory and environment, by ending a copy of the scenario with a
-`shot` in place of the `wait`.
+The command exited successfully while a `wait` still looked for its text. The text its screen showed
+at the end follows the message. Check that the command runs as you expect, with its directory and
+environment.
 
 ### The command ended within a synchronized update
 

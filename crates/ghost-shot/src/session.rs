@@ -12,7 +12,7 @@ use color_eyre::eyre;
 use portable_pty::ExitStatus;
 
 use crate::cli::Size;
-use crate::grid::Grid;
+use crate::grid::{Cell, Grid};
 use crate::pty::{self, Output, Pty};
 use crate::scenario::Step;
 use crate::terminal::{Colors, Setup, Terminal};
@@ -35,10 +35,12 @@ struct Transcript {
 
 /// The command did not do what a step waited for before the timeout.
 #[derive(Debug, thiserror::Error)]
-#[error("the command did not {what} within the {}s timeout", .timeout.as_secs_f32())]
+#[error("the command did not {what} within the {}s timeout{screen}", .after.as_secs_f32())]
 struct Timeout {
     what: String,
-    timeout: Duration,
+    after: Duration,
+    /// [`Session::screen`] at the timeout.
+    screen: String,
 }
 
 /// A running command and the terminal it writes to.
@@ -54,7 +56,7 @@ pub struct Session {
     /// The frame a viewer sees: the screen after the last output read outside a synchronized
     /// update.
     frame: Grid,
-    /// When the frame last changed, or a synchronized update ended.
+    /// When the frame last changed.
     shown_at: Instant,
     held: bool,
     ended: bool,
@@ -134,11 +136,19 @@ impl Session {
     pub fn run(&mut self, step: &Step) -> eyre::Result<()> {
         match step {
             Step::Wait(text) => self.drive_until(&format!("show {text:?}"), |session| {
-                if shows(&session.frame, text) {
+                if session
+                    .frame
+                    .rows
+                    .iter()
+                    .any(|row| line(row).contains(text))
+                {
                     return Ok(Some(()));
                 }
                 if session.exited()? {
-                    eyre::bail!("the command ended before the screen showed {text:?}");
+                    eyre::bail!(
+                        "the command ended before the screen showed {text:?}{}",
+                        session.screen()?
+                    );
                 }
                 Ok(None)
             }),
@@ -220,7 +230,8 @@ impl Session {
             if Instant::now() >= self.deadline {
                 return Err(Timeout {
                     what: what.to_owned(),
-                    timeout: self.timeout,
+                    after: self.timeout,
+                    screen: self.screen()?,
                 }
                 .into());
             }
@@ -267,10 +278,30 @@ impl Session {
     /// unsuccessfully.
     fn exited(&self) -> eyre::Result<bool> {
         match &self.exit {
-            Some(status) if !status.success() => eyre::bail!("the command failed, {status}"),
+            Some(status) if !status.success() => {
+                eyre::bail!("the command failed, {status}{}", self.screen()?)
+            }
             Some(_) => Ok(self.ended),
             None => Ok(false),
         }
+    }
+
+    /// The text on the command's screen, to end an error message with, or nothing for a screen
+    /// without text.
+    fn screen(&self) -> eyre::Result<String> {
+        let grid = self.terminal.grid()?;
+        let mut screen = String::new();
+        for row in &grid.rows {
+            let line = line(row);
+            if !line.trim().is_empty() {
+                screen.push('\n');
+                screen.push_str(line.trim_end());
+            }
+        }
+        if !screen.is_empty() {
+            screen.insert_str(0, "; its screen showed:");
+        }
+        Ok(screen)
     }
 
     /// Reads one chunk of output, waiting up to `wait` for it, feeds it to the terminal, answers
@@ -313,7 +344,7 @@ impl Session {
             self.held = true;
         } else {
             let frame = self.terminal.grid()?;
-            if self.held || frame != self.frame {
+            if frame != self.frame {
                 self.frame = frame;
                 self.shown_at = Instant::now();
             }
@@ -323,22 +354,18 @@ impl Session {
     }
 }
 
-/// Whether a row of `grid` shows `text`.
-fn shows(grid: &Grid, text: &str) -> bool {
-    grid.rows.iter().any(|row| {
-        let line: String = row
-            .iter()
-            .filter(|cell| !cell.spacer)
-            .map(|cell| {
-                if cell.text.is_empty() {
-                    " "
-                } else {
-                    cell.text.as_str()
-                }
-            })
-            .collect();
-        line.contains(text)
-    })
+/// The text a row of the screen shows, with a space for each empty cell.
+fn line(row: &[Cell]) -> String {
+    row.iter()
+        .filter(|cell| !cell.spacer)
+        .map(|cell| {
+            if cell.text.is_empty() {
+                " "
+            } else {
+                cell.text.as_str()
+            }
+        })
+        .collect()
 }
 
 /// Whether the screen shows nothing yet: no text, colored cell or image.

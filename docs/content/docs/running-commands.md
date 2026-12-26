@@ -130,7 +130,9 @@ Only output that writes lines of text gets a size this way. It may contain:
 - printable characters, tabs, carriage returns, backspaces and bells;
 - colors and styles, such as `\e[1;31m`;
 - links, written as `\e]8;;https://example.com\e\\`;
-- erasing to the end of the line, `\e[K`, while no background color is set.
+- erasing to the end of the line, `\e[K`, while no background color is set;
+- questions to the terminal, such as for its background color or the cursor's position;
+- selecting the ASCII characters, `\e(B`, which `tput sgr0` does before it resets the style.
 
 Anything else only looks right at the size it was recorded at, and `ghost-shot` refuses it without
 `--size`. That covers moving the cursor, clearing the screen, the alternate screen, keypad and
