@@ -1,10 +1,14 @@
 //! Writes the layout as SVG: the same shapes the PNG draws, as vectors.
 //!
-//! Each glyph outline, line-art character and kitty image is defined once and referred to by every
-//! cell that shows it. Glyphs the PNG draws from a bitmap in the font, such as color emoji, are
+//! Each glyph outline, curved line-art character and kitty image is defined once and referred to by
+//! every cell that shows it. Glyphs the PNG draws from a bitmap in the font, such as color emoji, are
 //! embedded as those pixels.
+//!
+//! A viewer draws the SVG at any size, where the edges between cells fall within its pixels and two
+//! shapes that meet in one leave a part of it to what is behind them. So the lines of a color are one
+//! shape across all cells of a layer, and backgrounds and blocks are drawn without anti-aliasing.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use base64::Engine as _;
@@ -14,7 +18,7 @@ use indoc::formatdoc;
 use swash::zeno::Command;
 use tiny_skia::{ColorU8, PathBuilder, PathSegment, Pixmap, PixmapRef};
 
-use super::screen::{self, Paint, PixelRect, Surface, wave};
+use super::screen::{self, Paint, PixelRect, Surface, scale, wave};
 use super::{Layout, Rect, Rendered, controls, shadow};
 use crate::font::{Fonts, GlyphKey, Metrics, Pixels, PlacedGlyph, Typesetter, float};
 use crate::grid::{Grid, Image, Placement, Rgb};
@@ -74,19 +78,16 @@ pub fn render(
 
     let mut missing = Vec::new();
     if layout.screen_shows() {
-        // A nested viewport crops the screen to the window less its padding, as the PNG does.
+        // A nested viewport cuts the screen where the PNG does.
         if inside.is_some() {
             write!(svg.body, r#"<g clip-path="url(#inside)">"#);
         }
         write!(
             svg.body,
             r#"<svg x="{}" y="{}" width="{}" height="{}" overflow="hidden">"#,
-            window.x + layout.padding.left,
-            window.y + layout.padding.top,
-            layout.screen_width,
-            layout.screen_height,
+            window.x, window.y, layout.view.right, layout.view.bottom,
         );
-        missing = screen::draw(&mut svg, grid, fonts, metrics)?;
+        missing = screen::draw(&mut svg, grid, layout.view, fonts, metrics)?;
         write!(svg.body, "</svg>");
         if inside.is_some() {
             write!(svg.body, "</g>");
@@ -117,16 +118,24 @@ pub fn render(
 struct Svg {
     defs: String,
     body: String,
+    /// The current layer's backgrounds and blocks, its lines, and its waves of a thickness.
+    blocks: Shapes,
+    lines: Shapes,
+    waves: Shapes,
+    wave_thickness: u32,
     /// How each glyph drawn so far is drawn.
     glyphs: HashMap<GlyphKey, GlyphDef>,
     /// The number of each grayscale bitmap glyph defined so far, in each color it was drawn in.
     tinted: HashMap<Tint, usize>,
-    /// The number of each line-art character defined so far.
+    /// The number of each curved line-art character defined so far.
     sprites: HashMap<SpriteKey, usize>,
     /// The number of each kitty image defined so far, by the image the grid shares between its
     /// placements.
     images: HashMap<*const Image, usize>,
 }
+
+/// The path data of all shapes drawn in each color.
+type Shapes = BTreeMap<Paint, String>;
 
 /// How a glyph is drawn: the definition of its outline or color pixels, as the PNG draws them.
 #[derive(Debug, Clone, Copy)]
@@ -146,7 +155,7 @@ struct Tint {
     color: Rgb,
 }
 
-/// A line-art character in a cell of a width, one or two columns.
+/// A curved line-art character in a cell of a width, one or two columns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct SpriteKey {
     ch: char,
@@ -154,35 +163,23 @@ struct SpriteKey {
 }
 
 impl Surface for Svg {
-    fn fill(&mut self, rect: PixelRect, paint: Paint) {
-        let PixelRect {
-            x,
-            y,
-            width,
-            height,
-        } = rect;
-        write!(
-            self.body,
-            r#"<rect x="{x}" y="{y}" width="{width}" height="{height}" fill="{}"{}/>"#,
-            hex(paint.color),
-            opacity("opacity", paint.opacity),
-        );
+    fn background(&mut self, rect: PixelRect, color: Rgb) {
+        push_rect(&mut self.blocks, rect, color.into());
+    }
+
+    fn line(&mut self, rect: PixelRect, paint: Paint) {
+        push_rect(&mut self.lines, rect, paint);
     }
 
     fn curly(&mut self, x: u32, y: u32, span: u32, thickness: u32, paint: Paint) {
-        let Some(path) = wave(x, y, span, thickness) else {
-            return;
-        };
-        write!(
-            self.body,
-            r#"<path d="{}" fill="none" stroke="{}" stroke-width="{thickness}"{}/>"#,
-            path_data(&path),
-            hex(paint.color),
-            opacity("opacity", paint.opacity),
-        );
+        if let Some(path) = wave(x, y, span, thickness) {
+            let waves = self.waves.entry(paint).or_default();
+            waves.push_str(&path_data(&path));
+            self.wave_thickness = thickness;
+        }
     }
 
-    fn image(&mut self, placement: &Placement) {
+    fn image(&mut self, x: i32, y: i32, shown: PixelRect, placement: &Placement) {
         let image = &placement.image;
         let next = self.images.len();
         let number = *self
@@ -203,23 +200,60 @@ impl Surface for Svg {
             push_data_uri(&mut self.defs, &png);
             write!(self.defs, r#""/>"#);
         }
-        // The viewport shows the placement's source rectangle of the image, scaled to fill it.
+        // The viewport shows what of the placement's source rectangle is drawn, scaled to fill it.
         let source = placement.source;
+        let (scale_x, scale_y) = (
+            float(source.width) / float(placement.width),
+            float(source.height) / float(placement.height),
+        );
         write!(
             self.body,
             r##"<svg x="{}" y="{}" width="{}" height="{}" viewBox="{} {} {} {}" preserveAspectRatio="none"><use xlink:href="#i{number}"/></svg>"##,
-            placement.x,
-            placement.y,
-            placement.width,
-            placement.height,
-            source.x,
-            source.y,
-            source.width,
-            source.height,
+            shown.x,
+            shown.y,
+            shown.width,
+            shown.height,
+            float(source.x) + (float(shown.x) - float(x)) * scale_x,
+            float(source.y) + (float(shown.y) - float(y)) * scale_y,
+            float(shown.width) * scale_x,
+            float(shown.height) * scale_y,
         );
     }
 
     fn sprite(&mut self, x: u32, y: u32, ch: char, sprite: &Sprite, paint: Paint) {
+        // Blocks meet blocks of other colors, as in an image made of them, and are large enough to do
+        // without anti-aliasing, which keeps thin lines from vanishing at small sizes.
+        let shapes = if matches!(ch, '\u{2580}'..='\u{259F}') {
+            &mut self.blocks
+        } else {
+            &mut self.lines
+        };
+        for shape in &sprite.shapes {
+            if let &Shape::Rect {
+                x0,
+                y0,
+                x1,
+                y1,
+                coverage,
+            } = shape
+            {
+                let rect = PixelRect {
+                    x: x + x0,
+                    y: y + y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                };
+                let opacity = scale(coverage, paint.opacity);
+                push_rect(shapes, rect, Paint { opacity, ..paint });
+            }
+        }
+        if !sprite
+            .shapes
+            .iter()
+            .any(|shape| matches!(shape, Shape::Path(_)))
+        {
+            return;
+        }
         let key = SpriteKey {
             ch,
             width: sprite.width,
@@ -227,29 +261,32 @@ impl Surface for Svg {
         let next = self.sprites.len();
         let number = *self.sprites.entry(key).or_insert(next);
         if number == next {
-            // A symbol clips what it draws to its viewport, the cell, as the PNG's sprite does.
+            // A symbol clips what it draws to its viewport, the cell, as the PNG's sprite does. The
+            // clip is anti-aliased, so a shape that meets a background does without, within the cell
+            // anyway.
+            let edge = |shape: &Shape| matches!(shape, Shape::Edge { .. });
+            let overflow = if sprite.shapes.iter().any(edge) {
+                r#" overflow="visible""#
+            } else {
+                ""
+            };
             write!(
                 self.defs,
-                r#"<symbol id="s{number}" viewBox="0 0 {} {}">"#,
+                r#"<symbol id="s{number}" viewBox="0 0 {} {}"{overflow}>"#,
                 sprite.width, sprite.height
             );
             for shape in &sprite.shapes {
                 match shape {
-                    &Shape::Rect {
-                        x0,
-                        y0,
-                        x1,
-                        y1,
-                        coverage,
-                    } => write!(
-                        self.defs,
-                        r#"<rect x="{x0}" y="{y0}" width="{}" height="{}"{}/>"#,
-                        x1 - x0,
-                        y1 - y0,
-                        opacity("opacity", coverage),
-                    ),
+                    Shape::Rect { .. } => {}
                     Shape::Path(path) => {
                         write!(self.defs, r#"<path d="{}"/>"#, path_data(path));
+                    }
+                    &Shape::Edge { x0, y0, x1, y1 } => {
+                        let (x0, y0, x1, y1) = (num(x0), num(y0), num(x1), num(y1));
+                        write!(
+                            self.defs,
+                            r#"<path d="M{x0} {y0}H{x1}V{y1}H{x0}z"{CRISP}/>"#
+                        );
                     }
                 }
             }
@@ -321,6 +358,20 @@ impl Surface for Svg {
             opacity("opacity", paint.opacity),
         );
         Ok(())
+    }
+
+    fn finish_layer(&mut self) {
+        push_shapes(&mut self.body, std::mem::take(&mut self.blocks), CRISP);
+        push_shapes(&mut self.body, std::mem::take(&mut self.lines), "");
+        for (paint, data) in std::mem::take(&mut self.waves) {
+            write!(
+                self.body,
+                r#"<path d="{data}" fill="none" stroke="{}" stroke-width="{}"{}/>"#,
+                hex(paint.color),
+                self.wave_thickness,
+                opacity("opacity", paint.opacity),
+            );
+        }
     }
 }
 
@@ -427,6 +478,34 @@ impl Bitmap<'_> {
         push_data_uri(defs, &color_png(self.width, self.rgba)?);
         write!(defs, r#""/>"#);
         Ok(())
+    }
+}
+
+/// The attribute that draws a shape without anti-aliasing, so that a pixel belongs to one of two
+/// shapes that meet in it.
+const CRISP: &str = r#" shape-rendering="crispEdges""#;
+
+/// Adds a rectangle to the shapes of its color.
+fn push_rect(shapes: &mut Shapes, rect: PixelRect, paint: Paint) {
+    let PixelRect {
+        x,
+        y,
+        width,
+        height,
+    } = rect;
+    let data = shapes.entry(paint).or_default();
+    write!(data, "M{x} {y}h{width}v{height}h-{width}z");
+}
+
+/// Writes the shapes of each color as one path.
+fn push_shapes(body: &mut String, shapes: Shapes, attribute: &str) {
+    for (paint, data) in shapes {
+        write!(
+            body,
+            r#"<path d="{data}" fill="{}"{}{attribute}/>"#,
+            hex(paint.color),
+            opacity("opacity", paint.opacity),
+        );
     }
 }
 

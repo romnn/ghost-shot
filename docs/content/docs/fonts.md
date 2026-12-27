@@ -40,7 +40,7 @@ wide character, such as a CJK one, takes two cells.
 ### Line art draws without a font
 
 Box drawing (`U+2500` to `U+257F`), blocks (`U+2580` to `U+259F`), braille (`U+2800` to `U+28FF`) and
-the powerline triangles (`U+E0B0` to `U+E0B3`) are drawn by `ghost-shot` to fill their cells, as
+the powerline separators (`U+E0B0` to `U+E0BF`) are drawn by `ghost-shot` to fill their cells, as
 Ghostty draws them. Lines therefore join across cells at any line height, in every family.
 
 ## When a character has no glyph

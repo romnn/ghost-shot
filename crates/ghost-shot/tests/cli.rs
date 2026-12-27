@@ -987,6 +987,105 @@ fn decode(png: &[u8]) -> eyre::Result<(Vec<u8>, usize)> {
     Ok((buffer, usize::try_from(info.width)?))
 }
 
+/// Text that a smaller image crops away needs no font and is not in the SVG.
+#[googletest::test]
+fn leaves_out_what_is_cropped_away() -> eyre::Result<()> {
+    let text = indoc! {"
+        heading
+        second
+        漢字 hidden words
+    "};
+    let args = ["-", "--height", "60", "--width", "90"];
+    let (output, svg) = run("cropped-text.svg", &args, text.as_bytes())?;
+    let svg = svg.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
+    // Two rows fit into the 20 points between the paddings, and six columns into the 50.
+    let glyphs = String::from_utf8(svg)?.matches("<use").count();
+    expect_that!(glyphs, eq(12));
+    Ok(())
+}
+
+/// Backgrounds, blocks, lines and powerline shapes that touch leave no seam where the SVG is drawn at
+/// another size, whose pixels the edges of the cells fall into.
+#[googletest::test]
+fn svg_has_no_seams_between_cells() -> eyre::Result<()> {
+    let text = indoc! {"
+        \x1b[41m          \x1b[0m
+        \x1b[41m          \x1b[0m
+        ██████████
+        ▓▓▓▓▓▓▓▓▓▓
+        ──────────
+        \x1b[4m          \x1b[0m
+        \x1b[31m\u{e0b6}\x1b[41m        \x1b[0;31m\u{e0b4}\x1b[0m
+        ││││││││││
+        ││││││││││
+    "};
+    let (output, svg) = run("seams.svg", &["-"], text.as_bytes())?;
+    let svg = svg.ok_or_else(|| eyre::eyre!("{}", String::from_utf8_lossy(&output.stderr)))?;
+    let tree = resvg::usvg::Tree::from_data(
+        &svg,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    )?;
+    for percent in [50_u16, 67, 130] {
+        let scale = f32::from(percent) / 100.0;
+        let size = tree.size().to_int_size();
+        let size = size.scale_by(scale).ok_or_eyre("no size")?;
+        let mut drawn = resvg::tiny_skia::Pixmap::new(size.width(), size.height())
+            .ok_or_eyre("the SVG has no pixels")?;
+        let transform = resvg::tiny_skia::Transform::from_scale(scale, scale);
+        resvg::render(&tree, transform, &mut drawn.as_mut());
+
+        // A cell is 17 by 34 pixels and the padding 40, so the ten cells of a row end at 210. A pixel
+        // within each edge of the area is left out, since the area's edge may lie in it.
+        let at = |pixels: u32| pixels * u32::from(percent) / 100;
+        let (left, right) = (at(40) + 1, at(210) - 1);
+        let rows =
+            |first: u32, count: u32| (at(40 + 34 * first) + 1)..(at(40 + 34 * (first + count)) - 1);
+        let red = |x: u32, y: u32| {
+            let pixel = drawn.pixel(x, y);
+            pixel.map_or(0, resvg::tiny_skia::PremultipliedColorU8::red)
+        };
+        // The faintest and the brightest pixel of a line, which rounding sets a few levels apart.
+        let range = |line: &mut dyn Iterator<Item = u8>| {
+            line.fold((u8::MAX, 0), |(low, high), red| {
+                (low.min(red), high.max(red))
+            })
+        };
+        let expect_shown = |lines: Vec<(u8, u8)>, what: &str| {
+            for &(low, high) in &lines {
+                expect_that!(high - low, le(4), "{what} at {scale}: {lines:?}");
+            }
+            expect_that!(
+                lines.iter().any(|&(low, _)| low > 80),
+                eq(true),
+                "{what} at {scale}"
+            );
+        };
+        for (row, what) in (0..).zip([
+            "background",
+            "background",
+            "block",
+            "shade",
+            "line",
+            "underline",
+        ]) {
+            let across = |y| range(&mut (left..right).map(|x| red(x, y)));
+            expect_shown(rows(row, 1).map(across).collect(), what);
+        }
+        // Only the middle of a round end reaches across its cell.
+        let middle = at(40 + 34 * 6 + 17);
+        expect_shown(
+            vec![range(&mut (left..right).map(|x| red(x, middle)))],
+            "round end",
+        );
+        for (first, what) in [(0, "background, downward"), (7, "line, downward")] {
+            let down = |x| range(&mut rows(first, 2).map(|y| red(x, y)));
+            expect_shown((left..right).map(down).collect(), what);
+        }
+    }
+    Ok(())
+}
+
 /// A window too narrow for its padding shows no screen, in the SVG as in the PNG.
 #[test]
 fn crops_the_screen_to_nothing() -> eyre::Result<()> {
@@ -1015,6 +1114,13 @@ fn line_art() -> eyre::Result<()> {
 #[test]
 fn unicode() -> eyre::Result<()> {
     golden("unicode", &["unicode.ansi"])
+}
+
+/// What reaches past its cell shows on the first and last row and in the last column too: accents,
+/// the second line of a double underline and an italic letter.
+#[test]
+fn edges() -> eyre::Result<()> {
+    golden("edges", &["edges.ansi"])
 }
 
 /// With a color font, emoji are drawn in color and text symbols in the text's color,

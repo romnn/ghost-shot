@@ -9,6 +9,9 @@ extend-exclude = [
 
 [default]
 extend-ignore-re = [
+  # Code points, such as "\u{E0BA}", are no words.
+  "\\\\u\\{[0-9A-Fa-f]+\\}",
+
   # "spellcheck:ignore-line" ignores the current line
   "(?Rm)^.*(#|//|--|<!--)\\s*spellcheck:ignore-line(\\s*-->)?\\s*$",
 

@@ -14,6 +14,7 @@ use tiny_skia::{FillRule, Mask, Paint, PathBuilder, Pixmap, PixmapPaint, Transfo
 use crate::MAX_PIXELS;
 use crate::font::{Fonts, Metrics, float, round};
 use crate::grid::{Grid, Rgb};
+use screen::{PixelRect, View};
 
 /// A color with alpha, unpremultiplied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -151,10 +152,7 @@ struct Layout {
     radius: u32,
     border: u32,
     border_color: Rgb,
-    padding: PixelSides,
-    /// The part of the screen the window shows.
-    screen_width: u32,
-    screen_height: u32,
+    view: View,
     shadow: Option<shadow::Shadow>,
     shadow_clipping: Option<ShadowClipping>,
     /// The pixels per point, for the window controls, or `None` without them.
@@ -217,6 +215,35 @@ impl Layout {
                 "the image would be {width} by {height} pixels, more than ghost-shot draws"
             );
         }
+        // Where the screen's part that shows starts along one side of the window, its length, and
+        // where drawing ends: the screen is cropped to the window less its padding, and the border
+        // covers what lies under it.
+        let shown = |start: u32, length: u32, padding: u32, window: u32| {
+            let limit = window.saturating_sub(padding);
+            let first = start.max(border);
+            let last = (start + length)
+                .min(limit)
+                .min(window.saturating_sub(border));
+            let cropped = start + length > limit;
+            let end = if cropped { limit } else { window };
+            (first, last.saturating_sub(first), end)
+        };
+        let (x, shown_width, right) =
+            shown(padding.left, screen_width, padding.right, window_width);
+        let (y, shown_height, bottom) =
+            shown(padding.top, screen_height, padding.bottom, window_height);
+        let view = View {
+            left: padding.left,
+            top: padding.top,
+            shown: PixelRect {
+                x,
+                y,
+                width: shown_width,
+                height: shown_height,
+            },
+            right,
+            bottom,
+        };
         Ok(Self {
             width,
             height,
@@ -229,12 +256,7 @@ impl Layout {
             radius: px(frame.border.radius),
             border,
             border_color: frame.border.color,
-            padding,
-            // The screen is cropped to the window less its padding.
-            screen_width: screen_width
-                .min(window_width.saturating_sub(padding.left + padding.right)),
-            screen_height: screen_height
-                .min(window_height.saturating_sub(padding.top + padding.bottom)),
+            view,
             shadow,
             shadow_clipping,
             controls: frame.controls.then_some(frame.scale),
@@ -243,7 +265,7 @@ impl Layout {
 
     /// Whether any of the screen shows, which it does not when the window crops it to nothing.
     fn screen_shows(&self) -> bool {
-        self.screen_width > 0 && self.screen_height > 0
+        self.view.shown.width > 0 && self.view.shown.height > 0
     }
 
     /// The window's outline.
@@ -354,15 +376,16 @@ fn draw_window(
     }
     let mut missing = Vec::new();
     if layout.screen_shows() {
-        let mut screen = Pixmap::new(layout.screen_width, layout.screen_height)
-            .ok_or_eyre("the screen has no pixels")?;
-        missing = screen::draw(&mut screen, grid, fonts, metrics)?;
+        let view = layout.view;
+        let mut screen =
+            Pixmap::new(view.right, view.bottom).ok_or_eyre("the screen has no pixels")?;
+        missing = screen::draw(&mut screen, grid, view, fonts, metrics)?;
         let inside = inside
             .map(|inside| mask(width, height, &inside))
             .transpose()?;
         contents.draw_pixmap(
-            i32::try_from(layout.padding.left)?,
-            i32::try_from(layout.padding.top)?,
+            0,
+            0,
             screen.as_ref(),
             &PixmapPaint::default(),
             Transform::identity(),

@@ -17,14 +17,30 @@ use crate::sprite::{self, Sprite};
 /// The kitty graphics placeholder, whose cells show an image the render state already placed.
 const IMAGE_PLACEHOLDER: char = '\u{10EEEE}';
 
-/// What the screen is drawn on, in the screen's pixels from its top-left corner.
+/// Where the screen lies in the window, in pixels from the window's top-left corner.
+#[derive(Debug, Clone, Copy)]
+pub struct View {
+    /// The screen's top-left corner.
+    pub left: u32,
+    pub top: u32,
+    /// The part of the screen that shows, which cropping and the border make smaller.
+    pub shown: PixelRect,
+    /// Where drawing ends: with the window, or, where the screen is cropped, before the padding.
+    pub right: u32,
+    pub bottom: u32,
+}
+
+/// What the screen is drawn on, in pixels from the window's top-left corner.
 pub trait Surface {
-    /// Fills a rectangle of whole pixels.
-    fn fill(&mut self, rect: PixelRect, paint: Paint);
+    /// Fills a cell's background.
+    fn background(&mut self, rect: PixelRect, color: Rgb);
+    /// Fills a part of a line across a cell.
+    fn line(&mut self, rect: PixelRect, paint: Paint);
     /// Strokes a wave across `span` pixels, `thickness` thick, from `(x, y)`.
     fn curly(&mut self, x: u32, y: u32, span: u32, thickness: u32, paint: Paint);
-    /// Draws the part of an image a placement shows, scaled to its destination.
-    fn image(&mut self, placement: &Placement);
+    /// Draws the part of an image a placement shows, scaled to its destination with the top-left
+    /// corner `(x, y)`, of which only `shown` is drawn.
+    fn image(&mut self, x: i32, y: i32, shown: PixelRect, placement: &Placement);
     /// Draws line art in a cell whose top-left corner is `(x, y)`.
     fn sprite(&mut self, x: u32, y: u32, ch: char, sprite: &Sprite, paint: Paint);
     /// Draws a glyph with its pen on the baseline at `(x, y)`.
@@ -40,6 +56,9 @@ pub trait Surface {
         y: i32,
         paint: Paint,
     ) -> eyre::Result<()>;
+    /// Ends a layer: what comes after it is drawn over it, while the shapes within one do not lie
+    /// over each other.
+    fn finish_layer(&mut self) {}
 }
 
 /// A rectangle of whole pixels.
@@ -51,7 +70,8 @@ pub struct PixelRect {
     pub height: u32,
 }
 
-/// Draws `grid` on `surface` and returns the grapheme clusters no font had glyphs for.
+/// Draws what `view` shows of `grid` on `surface` and returns the grapheme clusters no font had
+/// glyphs for.
 ///
 /// Cells without a background of their own stay transparent, so the window shows through them.
 ///
@@ -61,24 +81,34 @@ pub struct PixelRect {
 pub fn draw(
     surface: &mut impl Surface,
     grid: &Grid,
+    view: View,
     fonts: &Fonts,
     metrics: Metrics,
 ) -> eyre::Result<Vec<String>> {
-    let cells = || {
-        grid.rows.iter().zip(0..).flat_map(move |(row, y)| {
-            row.iter().zip(0..).map(move |(cell, x)| {
+    let View {
+        left, top, shown, ..
+    } = view;
+    // The cells of each row that show, a wide character with either of its cells.
+    let rows = || {
+        grid.rows.iter().zip(0..).map(move |(row, y)| {
+            row.iter().zip(0..).filter_map(move |(cell, x)| {
                 let origin = Origin {
-                    x: x * metrics.cell_width,
-                    y: y * metrics.cell_height,
+                    x: left + x * metrics.cell_width,
+                    y: top + y * metrics.cell_height,
                 };
-                (cell, origin)
+                let shows = origin.x < shown.x + shown.width
+                    && origin.x + span(cell, metrics) > shown.x
+                    && origin.y < shown.y + shown.height
+                    && origin.y + metrics.cell_height > shown.y;
+                shows.then_some((cell, origin))
             })
         })
     };
 
-    // Images below backgrounds, backgrounds, images below text, text, images above text
-    draw_images(surface, grid, Layer::BelowBackground);
-    for (cell, origin) in cells() {
+    // Images below backgrounds, backgrounds, images below text, decorations, line art, letters,
+    // images above text
+    draw_images(surface, grid, view, Layer::BelowBackground);
+    for (cell, origin) in rows().flatten() {
         if let Some(bg) = cell.bg {
             let rect = PixelRect {
                 x: origin.x,
@@ -86,168 +116,166 @@ pub fn draw(
                 width: metrics.cell_width,
                 height: metrics.cell_height,
             };
-            surface.fill(rect, bg.into());
+            surface.background(rect, bg);
         }
     }
-    draw_images(surface, grid, Layer::BelowText);
-    let mut text = Text {
-        typesetter: Typesetter::new(fonts, metrics),
-        metrics,
-        missing: Vec::new(),
-    };
-    for (cell, origin) in cells().filter(|(cell, _)| !cell.spacer) {
-        text.draw(surface, cell, origin)?;
+    surface.finish_layer();
+    draw_images(surface, grid, view, Layer::BelowText);
+    for row in rows() {
+        for (cell, origin) in row.filter(|(cell, _)| !cell.spacer) {
+            decorate(surface, metrics, cell, origin);
+        }
+        // An underline can reach into the row below.
+        surface.finish_layer();
     }
-    draw_images(surface, grid, Layer::AboveText);
+    let mut letters = Vec::new();
+    for (cell, origin) in rows().flatten() {
+        let blank = matches!(cell.text.as_str(), "" | " ");
+        if cell.spacer || blank || cell.text.starts_with(IMAGE_PLACEHOLDER) {
+            continue;
+        }
+        if !draw_sprite(surface, metrics, cell, origin) {
+            letters.push((cell, origin));
+        }
+    }
+    surface.finish_layer();
+    let mut typesetter = Typesetter::new(fonts, metrics);
+    let mut missing = Vec::new();
+    for (cell, origin) in letters {
+        if !draw_letter(surface, &mut typesetter, metrics, cell, origin)? {
+            missing.push(cell.text.clone());
+        }
+    }
+    draw_images(surface, grid, view, Layer::AboveText);
 
-    let mut missing = text.missing;
     missing.sort_unstable();
     missing.dedup();
     Ok(missing)
 }
 
-/// A cell's top-left corner in the screen's pixels.
+/// A cell's top-left corner.
 #[derive(Debug, Clone, Copy)]
 struct Origin {
     x: u32,
     y: u32,
 }
 
-/// Draws cells' text and decorations.
-struct Text<'a> {
-    typesetter: Typesetter<'a>,
-    metrics: Metrics,
-    missing: Vec<String>,
+/// The width of the one or two cells that a cell's text takes.
+fn span(cell: &Cell, metrics: Metrics) -> u32 {
+    let cells = if cell.wide { 2 } else { 1 };
+    cells * metrics.cell_width
 }
 
-impl Text<'_> {
-    fn draw(
-        &mut self,
-        surface: &mut impl Surface,
-        cell: &Cell,
-        origin: Origin,
-    ) -> eyre::Result<()> {
-        let metrics = self.metrics;
-        let span = if cell.wide { 2 } else { 1 } * metrics.cell_width;
-        // Faint text is drawn half transparent, as Ghostty draws it by default.
-        let opacity = if cell.faint { 128 } else { 255 };
-        self.decorate(surface, cell, origin, span, opacity);
-        let paint = Paint {
-            color: cell.fg,
-            opacity,
-        };
+/// A color at the opacity of the cell's text: half for faint text, as Ghostty draws it by default.
+fn paint(cell: &Cell, color: Rgb) -> Paint {
+    let opacity = if cell.faint { 128 } else { 255 };
+    Paint { color, opacity }
+}
 
-        let mut chars = cell.text.chars();
-        let (Some(first), rest) = (chars.next(), chars.as_str()) else {
-            return Ok(());
-        };
-        if first == ' ' && rest.is_empty() || first == IMAGE_PLACEHOLDER {
-            return Ok(());
-        }
-        if rest.is_empty()
-            && let Some(sprite) =
-                sprite::draw(first, span, metrics.cell_height, metrics.line_thickness)
-        {
-            surface.sprite(origin.x, origin.y, first, &sprite, paint);
-            return Ok(());
-        }
+/// Draws the cell's text if it is a line-art character, and returns whether it was.
+fn draw_sprite(surface: &mut impl Surface, metrics: Metrics, cell: &Cell, origin: Origin) -> bool {
+    let mut chars = cell.text.chars();
+    let (Some(ch), None) = (chars.next(), chars.next()) else {
+        return false;
+    };
+    let span = span(cell, metrics);
+    let Some(sprite) = sprite::draw(ch, span, metrics.cell_height, metrics.line_thickness) else {
+        return false;
+    };
+    surface.sprite(origin.x, origin.y, ch, &sprite, paint(cell, cell.fg));
+    true
+}
 
-        let style = Style {
-            bold: cell.bold,
-            italic: cell.italic,
-        };
-        let Some(glyphs) = self.typesetter.shape(&cell.text, style, span) else {
-            self.missing.push(cell.text.clone());
-            return Ok(());
-        };
-        for &placed in &glyphs {
-            let x = signed(origin.x) + placed.x;
-            let y = signed(origin.y) + placed.y;
-            surface.glyph(&mut self.typesetter, placed, x, y, paint)?;
-        }
-        Ok(())
+/// Draws the cell's text, and returns whether a font has glyphs for it.
+fn draw_letter(
+    surface: &mut impl Surface,
+    typesetter: &mut Typesetter<'_>,
+    metrics: Metrics,
+    cell: &Cell,
+    origin: Origin,
+) -> eyre::Result<bool> {
+    let style = Style {
+        bold: cell.bold,
+        italic: cell.italic,
+    };
+    let Some(glyphs) = typesetter.shape(&cell.text, style, span(cell, metrics)) else {
+        return Ok(false);
+    };
+    for &placed in &glyphs {
+        let x = signed(origin.x) + placed.x;
+        let y = signed(origin.y) + placed.y;
+        surface.glyph(typesetter, placed, x, y, paint(cell, cell.fg))?;
     }
+    Ok(true)
+}
 
-    /// Draws the cell's underline, strikethrough and overline across `span` pixels.
-    fn decorate(
-        &self,
-        surface: &mut impl Surface,
-        cell: &Cell,
-        origin: Origin,
-        span: u32,
-        opacity: u8,
-    ) {
-        let Metrics {
-            cell_width,
-            underline,
-            strikethrough,
-            line_thickness: thickness,
-            ..
-        } = self.metrics;
-        let Origin { x, y } = origin;
-        let line = |offset: i32| y.saturating_add_signed(offset);
-        let color = Paint {
-            color: cell.underline_color,
-            opacity,
-        };
-        let fg = Paint {
-            color: cell.fg,
-            opacity,
-        };
-        match cell.underline {
-            Underline::None => {}
-            Underline::Single => fill(surface, x, line(underline), span, thickness, color),
-            Underline::Double => {
-                fill(surface, x, line(underline), span, thickness, color);
+/// Draws the cell's underline, strikethrough and overline.
+fn decorate(surface: &mut impl Surface, metrics: Metrics, cell: &Cell, origin: Origin) {
+    let Metrics {
+        cell_width,
+        underline,
+        strikethrough,
+        line_thickness: thickness,
+        ..
+    } = metrics;
+    let span = span(cell, metrics);
+    let Origin { x, y } = origin;
+    let line = |offset: i32| y.saturating_add_signed(offset);
+    let color = paint(cell, cell.underline_color);
+    let fg = paint(cell, cell.fg);
+    match cell.underline {
+        Underline::None => {}
+        Underline::Single => fill(surface, x, line(underline), span, thickness, color),
+        Underline::Double => {
+            fill(surface, x, line(underline), span, thickness, color);
+            fill(
+                surface,
+                x,
+                line(underline) + 2 * thickness,
+                span,
+                thickness,
+                color,
+            );
+        }
+        Underline::Dotted => {
+            // Square dots a thickness apart, which tile across cells of an even width.
+            let step = usize::try_from(2 * thickness).unwrap_or(usize::MAX);
+            for dot in (0..span).step_by(step) {
                 fill(
                     surface,
-                    x,
-                    line(underline) + 2 * thickness,
-                    span,
+                    x + dot,
+                    line(underline),
+                    thickness.min(span - dot),
                     thickness,
                     color,
                 );
             }
-            Underline::Dotted => {
-                // Square dots a thickness apart, which tile across cells of an even width.
-                let step = usize::try_from(2 * thickness).unwrap_or(usize::MAX);
-                for dot in (0..span).step_by(step) {
-                    fill(
-                        surface,
-                        x + dot,
-                        line(underline),
-                        thickness,
-                        thickness,
-                        color,
-                    );
-                }
+        }
+        Underline::Dashed => {
+            // One dash in the middle half of each cell.
+            for start in (0..span).step_by(usize::try_from(cell_width).unwrap_or(1)) {
+                let dash = cell_width / 2;
+                fill(
+                    surface,
+                    x + start + dash / 2,
+                    line(underline),
+                    dash,
+                    thickness,
+                    color,
+                );
             }
-            Underline::Dashed => {
-                // One dash in the middle half of each cell.
-                for start in (0..span).step_by(usize::try_from(cell_width).unwrap_or(1)) {
-                    let dash = cell_width / 2;
-                    fill(
-                        surface,
-                        x + start + dash / 2,
-                        line(underline),
-                        dash,
-                        thickness,
-                        color,
-                    );
-                }
-            }
-            Underline::Curly => surface.curly(x, line(underline), span, thickness, color),
         }
-        if cell.strikethrough {
-            fill(surface, x, line(strikethrough), span, thickness, fg);
-        }
-        if cell.overline {
-            fill(surface, x, y, span, thickness, fg);
-        }
+        Underline::Curly => surface.curly(x, line(underline), span, thickness, color),
+    }
+    if cell.strikethrough {
+        fill(surface, x, line(strikethrough), span, thickness, fg);
+    }
+    if cell.overline {
+        fill(surface, x, y, span, thickness, fg);
     }
 }
 
-/// Fills a rectangle of whole pixels from `(x, y)`.
+/// Fills a part of a line from `(x, y)`.
 fn fill(surface: &mut impl Surface, x: u32, y: u32, width: u32, height: u32, paint: Paint) {
     let rect = PixelRect {
         x,
@@ -255,23 +283,47 @@ fn fill(surface: &mut impl Surface, x: u32, y: u32, width: u32, height: u32, pai
         width,
         height,
     };
-    surface.fill(rect, paint);
+    surface.line(rect, paint);
 }
 
-/// Draws the images of `layer`.
-fn draw_images(surface: &mut impl Surface, grid: &Grid, layer: Layer) {
-    for placement in grid
-        .placements
-        .iter()
-        .filter(|placement| placement.layer == layer)
-    {
-        surface.image(placement);
+/// Draws the images of `layer`, as far as they lie on the part of the screen that shows.
+fn draw_images(surface: &mut impl Surface, grid: &Grid, view: View, layer: Layer) {
+    let screen = view.shown;
+    // Where the part of `length` pixels from `start` that shows starts, and its length.
+    let shown = |start: i32, length: u32, shown_start: u32, shown_length: u32| {
+        let first = start.max(signed(shown_start));
+        let end = start.saturating_add_unsigned(length);
+        let end = end.min(signed(shown_start + shown_length));
+        let shown = u32::try_from(end - first)
+            .ok()
+            .filter(|&length| length > 0)?;
+        Some((u32::try_from(first).ok()?, shown))
+    };
+    for placement in &grid.placements {
+        let x = placement.x.saturating_add(signed(view.left));
+        let y = placement.y.saturating_add(signed(view.top));
+        if placement.layer == layer
+            && let Some((left, width)) = shown(x, placement.width, screen.x, screen.width)
+            && let Some((top, height)) = shown(y, placement.height, screen.y, screen.height)
+        {
+            let shown = PixelRect {
+                x: left,
+                y: top,
+                width,
+                height,
+            };
+            surface.image(x, y, shown, placement);
+        }
     }
 }
 
 /// A PNG's pixels, blended in 8-bit integers wherever that decides the result.
 impl Surface for Pixmap {
-    fn fill(&mut self, rect: PixelRect, paint: Paint) {
+    fn background(&mut self, rect: PixelRect, color: Rgb) {
+        self.line(rect, color.into());
+    }
+
+    fn line(&mut self, rect: PixelRect, paint: Paint) {
         let PixelRect {
             x,
             y,
@@ -300,10 +352,10 @@ impl Surface for Pixmap {
         self.stroke_path(&path, &paint, &stroke, Transform::identity(), None);
     }
 
-    fn image(&mut self, placement: &Placement) {
+    fn image(&mut self, x: i32, y: i32, shown: PixelRect, placement: &Placement) {
         let image = &placement.image;
         if let Some(image) = PixmapRef::from_bytes(&image.rgba, image.width, image.height) {
-            draw_image(self, placement, image);
+            draw_image(self, x, y, shown, placement, image);
         }
     }
 
@@ -363,21 +415,29 @@ pub fn wave(x: u32, y: u32, span: u32, thickness: u32) -> Option<tiny_skia::Path
     path.finish()
 }
 
-/// Draws the part of `image` a placement shows, scaled to its destination.
+/// Draws the part of `image` a placement shows, scaled to its destination at `(x, y)` and cut to
+/// `shown`.
 ///
 /// The whole image is sampled, so the rows of a placeholder placement, each its own placement,
 /// blend across their seams as one image does.
-fn draw_image(pixmap: &mut Pixmap, placement: &Placement, image: PixmapRef<'_>) {
+fn draw_image(
+    pixmap: &mut Pixmap,
+    x: i32,
+    y: i32,
+    shown: PixelRect,
+    placement: &Placement,
+    image: PixmapRef<'_>,
+) {
     let source = placement.source;
     let (scale_x, scale_y) = (
         float(placement.width) / float(source.width),
         float(placement.height) / float(source.height),
     );
     let Some(destination) = Rect::from_xywh(
-        float(placement.x),
-        float(placement.y),
-        float(placement.width),
-        float(placement.height),
+        float(shown.x),
+        float(shown.y),
+        float(shown.width),
+        float(shown.height),
     ) else {
         return;
     };
@@ -386,8 +446,8 @@ fn draw_image(pixmap: &mut Pixmap, placement: &Placement, image: PixmapRef<'_>) 
         0.0,
         0.0,
         scale_y,
-        float(placement.x) - float(source.x) * scale_x,
-        float(placement.y) - float(source.y) * scale_y,
+        float(x) - float(source.x) * scale_x,
+        float(y) - float(source.y) * scale_y,
     );
     let paint = tiny_skia::Paint {
         shader: Pattern::new(
@@ -435,7 +495,7 @@ fn blend_rgba(pixmap: &mut Pixmap, image: &Bitmap<'_>, opacity: u8) {
 }
 
 /// `value * factor / 255`, rounded.
-fn scale(value: u8, factor: u8) -> u8 {
+pub fn scale(value: u8, factor: u8) -> u8 {
     u8::try_from((u32::from(value) * u32::from(factor) + 127) / 255).unwrap_or(u8::MAX)
 }
 
@@ -499,7 +559,7 @@ fn over(source: [u8; 4], destination: PremultipliedColorU8) -> PremultipliedColo
 }
 
 /// A color drawn at an opacity out of 255.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Paint {
     pub color: Rgb,
     pub opacity: u8,

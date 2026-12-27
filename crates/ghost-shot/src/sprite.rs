@@ -1,5 +1,5 @@
 //! Line art drawn to fill its cell exactly, as Ghostty draws it, so lines join across cells at any
-//! line height: box drawing, block elements, braille and the powerline triangles.
+//! line height: box drawing, block elements, braille and the powerline separators.
 //!
 //! The geometry follows Ghostty's `src/font/sprite/draw/`.
 
@@ -26,6 +26,11 @@ pub enum Shape {
     },
     /// A filled outline, anti-aliased.
     Path(tiny_skia::Path),
+    /// A part of the outline before it, along the cell's edge.
+    ///
+    /// The SVG fills it without anti-aliasing, as it does the background of the cell beside it, so
+    /// that the two meet at any size.
+    Edge { x0: f32, y0: f32, x1: f32, y1: f32 },
 }
 
 impl Sprite {
@@ -57,6 +62,7 @@ impl Sprite {
                         }
                     }
                 }
+                Shape::Edge { .. } => {}
                 Shape::Path(path) => {
                     let Some(mut mask) = Mask::new(self.width, self.height) else {
                         continue;
@@ -79,7 +85,7 @@ pub fn draw(ch: char, width: u32, height: u32, thickness: u32) -> Option<Sprite>
         '\u{2500}'..='\u{257F}' => Canvas::box_drawing,
         '\u{2580}'..='\u{259F}' => Canvas::block,
         '\u{2800}'..='\u{28FF}' => Canvas::braille,
-        '\u{E0B0}'..='\u{E0B3}' => Canvas::powerline,
+        '\u{E0B0}'..='\u{E0BF}' => Canvas::powerline,
         _ => return None,
     };
     let mut canvas = Canvas {
@@ -470,23 +476,101 @@ impl Canvas {
         }
     }
 
-    /// Draws a powerline separator: a solid or outlined triangle pointing right or left.
+    /// Draws a powerline separator: a triangle or half circle on the left or right edge, or a
+    /// diagonal across the cell, each as a solid shape or a line.
     fn powerline(&mut self, ch: char) {
         let (width, height) = (float(self.width), float(self.height));
-        let (base, tip) = match ch {
-            '\u{E0B0}' | '\u{E0B1}' => (0.0, width),
-            _ => (width, 0.0),
+        // Whether a triangle stands on the right edge, and how far down its tip on the other is.
+        let (right, tip) = match ch {
+            '\u{E0B0}' | '\u{E0B1}' => (false, height / 2.0),
+            '\u{E0B2}' | '\u{E0B3}' => (true, height / 2.0),
+            '\u{E0B4}'..='\u{E0B7}' => return self.half_circle(ch),
+            '\u{E0B8}' => (false, height),
+            '\u{E0BA}' => (true, height),
+            '\u{E0BC}' => (false, 0.0),
+            '\u{E0BE}' => (true, 0.0),
+            '\u{E0B9}' | '\u{E0BF}' => return self.diagonal(false),
+            _ => return self.diagonal(true),
         };
+        let edge = if right { width } else { 0.0 };
         let mut path = PathBuilder::new();
-        path.move_to(base, 0.0);
-        path.line_to(tip, height / 2.0);
-        path.line_to(base, height);
-        if matches!(ch, '\u{E0B0}' | '\u{E0B2}') {
-            path.close();
-            if let Some(path) = path.finish() {
-                self.fill_path(&path);
-            }
-        } else if let Some(path) = path.finish() {
+        path.move_to(edge, 0.0);
+        path.line_to(width - edge, tip);
+        path.line_to(edge, height);
+        if matches!(ch, '\u{E0B1}' | '\u{E0B3}') {
+            self.powerline_line(path);
+        } else {
+            self.powerline_shape(path, right, width / 4.0, tip / 4.0, (height - tip) / 4.0);
+        }
+    }
+
+    /// Draws a half circle on the left edge, or on the right edge for U+E0B6 and U+E0B7, solid or
+    /// as a line within the solid one's edge.
+    fn half_circle(&mut self, ch: char) {
+        let (width, height) = (float(self.width), float(self.height));
+        let right = matches!(ch, '\u{E0B6}' | '\u{E0B7}');
+        let solid = matches!(ch, '\u{E0B4}' | '\u{E0B6}');
+        let inset = if solid {
+            0.0
+        } else {
+            float(self.thickness) / 2.0
+        };
+        // The cell's width, or less where that would be more than half of its height.
+        let radius = width.min(height / 2.0);
+        let reach = radius - inset;
+        // The control point distance that makes a cubic Bézier approximate a quarter circle.
+        let control = reach * 0.552_284_8;
+        let x = |distance: f32| if right { width - distance } else { distance };
+        let (top, upper) = (inset, radius);
+        let (lower, bottom) = (height - radius, height - inset);
+        let mut path = PathBuilder::new();
+        path.move_to(x(0.0), top);
+        path.cubic_to(x(control), top, x(reach), upper - control, x(reach), upper);
+        path.line_to(x(reach), lower);
+        path.cubic_to(
+            x(reach),
+            lower + control,
+            x(control),
+            bottom,
+            x(0.0),
+            bottom,
+        );
+        if solid {
+            // How far the circle has bent away from the cell's top a quarter of its radius in.
+            let bend = radius * (1.0 - (15.0_f32 / 16.0).sqrt());
+            self.powerline_shape(path, right, radius / 4.0, bend, bend);
+        } else {
+            self.powerline_line(path);
+        }
+    }
+
+    /// Fills a powerline shape on the left or right edge of the cell.
+    ///
+    /// `inwards` from that edge, the shape is `above` and `below` short of the cell's height.
+    fn powerline_shape(
+        &mut self,
+        mut path: PathBuilder,
+        right: bool,
+        inwards: f32,
+        above: f32,
+        below: f32,
+    ) {
+        path.close();
+        if let Some(path) = path.finish() {
+            self.fill_path(&path);
+        }
+        let (width, height) = (float(self.width), float(self.height));
+        let x0 = if right { width - inwards } else { 0.0 };
+        self.shapes.push(Shape::Edge {
+            x0,
+            y0: above,
+            x1: x0 + inwards,
+            y1: height - below,
+        });
+    }
+
+    fn powerline_line(&mut self, path: PathBuilder) {
+        if let Some(path) = path.finish() {
             self.stroke(&path, float(self.thickness));
         }
     }

@@ -5,7 +5,7 @@
 use std::rc::Rc;
 
 /// A color without alpha.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Rgb {
     pub r: u8,
     pub g: u8,
