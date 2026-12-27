@@ -10,6 +10,10 @@
   could run into the timeout.
 - `key ctrl+C`, `key ctrl+[` and other keys with Ctrl reach the program, and `key alt+H` arrives with
   its Shift. On macOS, `alt+` keys are sent as Alt.
+- An emoji made of several characters, such as a flag, a family, a skin tone or `❤️`, is one emoji of
+  two cells, as in Ghostty. A program that asks hears that grapheme clustering, mode 2027, is on.
+- A color emoji font given with `--font.fallback` no longer draws text symbols such as `✔` and `⚠`, and
+  draws `▶️` and others with the emoji selector although the text font has them.
 - PNG images are compressed better, with the same pixels: the golden screenshots in the tests
   are two to five times smaller.
 

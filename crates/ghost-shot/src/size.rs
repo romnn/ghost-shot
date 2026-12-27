@@ -91,7 +91,8 @@ pub fn guess(output: &[u8], setup: &Setup) -> eyre::Result<Size> {
         rest = after;
     }
     Ok(Size {
-        cols: cols.max(1),
+        // A terminal of one column drops the marks on its characters.
+        cols: cols.max(2),
         rows,
     })
 }

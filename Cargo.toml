@@ -32,6 +32,7 @@ skrifa = "0.44.0"
 swash = "0.2.10"
 thiserror = "2.0.21"
 tiny-skia = "0.12.0"
+unicode-properties = { version = "0.1.5", default-features = false, features = ["emoji"] }
 
 [workspace.lints.rust]
 warnings = { level = "warn", priority = -1 }

@@ -25,8 +25,14 @@ For each character, `ghost-shot` takes the first font in this order that has a g
 4. JetBrains Mono NL's regular face, which has powerline and other terminal symbols;
 5. DejaVu Sans Mono.
 
+An emoji takes the first of them that draws it in color, and any other character the first that
+draws it in the text's color. So `✔` stays a check mark in the color the program gave it when a color
+emoji font is among the fallbacks, and `✅`, or `❤️` with the selector that asks for the emoji, comes from
+that font. Where no font draws a character that way, it takes the first that has it.
+
 A character with combining marks, such as an accented letter written as two code points, is drawn
-from one font that has all of its parts.
+from one font that has all of its parts, and so is an emoji made of several, such as a flag, a family
+or a skin tone. As in Ghostty, such an emoji takes two cells.
 
 A glyph narrower or wider than its cells, such as one from a fallback font, is centered in them. A
 wide character, such as a CJK one, takes two cells.
